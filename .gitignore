@@ -1,0 +1,34 @@
+# Dependências e build
+node_modules/
+dist/
+dist-ssr/
+.vite/
+.cache/
+
+# Variáveis de ambiente e segredos
+.env
+.env.*
+!.env.example
+
+# Script do Google Apps Script com credenciais locais (ROOT_FOLDER_ID e ADMIN_PASSWORD)
+google-apps-script/Code.gs
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# Editores e sistema operacional
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+Thumbs.db
+*.local
