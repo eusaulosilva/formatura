@@ -370,6 +370,77 @@ export function buildProtocolCode(id) {
   return clean ? `#${clean}` : '#OK';
 }
 
+/**
+ * Formata tempo restante até a data limite (ex.: "14d 05h 22m" ou "45m 12s").
+ */
+export function formatCountdownBR(deadlineIso, nowMs = Date.now()) {
+  if (!deadlineIso) return null;
+  const targetMs = new Date(deadlineIso).getTime();
+  if (Number.isNaN(targetMs)) return null;
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) {
+    return { expired: true, text: 'Encerrado' };
+  }
+  const totalSec = Math.floor(diffMs / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+
+  if (days > 0) {
+    return { expired: false, text: `${days}d ${String(hours).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m` };
+  }
+  if (hours > 0) {
+    return { expired: false, text: `${hours}h ${String(mins).padStart(2, '0')}m` };
+  }
+  return { expired: false, text: `${mins}m ${String(secs).padStart(2, '0')}s` };
+}
+
+/**
+ * Converte uma imagem enviada no Admin para data URL leve (máx 200x200px)
+ * para caber com folga no PropertiesService do Google Apps Script.
+ */
+export function compressLogoImageToDataUrl(file, maxDim = 192) {
+  return new Promise((resolve, reject) => {
+    if (!file || !String(file.type || '').startsWith('image/')) {
+      reject(new Error('Selecione um arquivo de imagem válido (PNG, JPG ou WebP).'));
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        // Usa WebP (com fallback PNG) mantendo transparência e tamanho pequeno
+        let dataUrl = canvas.toDataURL('image/webp', 0.85);
+        if (!dataUrl.startsWith('data:image/webp')) {
+          dataUrl = canvas.toDataURL('image/png');
+        }
+        if (dataUrl.length > 90000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        }
+        resolve(dataUrl);
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Não foi possível processar a imagem da logo.'));
+    };
+    img.src = url;
+  });
+}
+
 export function formatDatePartsBR(isoString) {
   if (!isoString) return { date: '—', time: '' };
   const date = new Date(isoString);

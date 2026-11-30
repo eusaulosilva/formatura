@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarClock,
   CalendarX2,
   Check,
   CheckCircle2,
@@ -11,12 +12,15 @@ import {
   Info,
   MapPin,
   Music,
+  Play,
   Scissors,
+  Search,
   ShieldCheck,
   Upload
 } from 'lucide-react';
 import { APP_CONFIG } from '../config.js';
 import {
+  checkProtocolStatus,
   getCachedFormStatus,
   getFormStatus,
   getServiceMode,
@@ -26,12 +30,14 @@ import {
   buildProtocolCode,
   computeFileSha256,
   formatBytes,
+  formatCountdownBR,
   formatDateBR,
   formatDuration,
   formatPhoneBR,
   getFileExtension,
   inspectAudioPlayability,
   isValidPhoneBR,
+  normalizeDurationDisplay,
   normalizeStartTimeDisplay,
   parseStartTimeInput,
   sanitizeFilenameBase,
@@ -39,8 +45,27 @@ import {
 } from '../utils/audioUtils.js';
 
 export default function StudentForm({ onOpenAdmin }) {
-  const [location, setLocation] = useState(
-    APP_CONFIG.locations.length === 1 ? APP_CONFIG.locations[0] : ''
+  const initialSettings = getCachedFormStatus();
+  const [siteSettings, setSiteSettings] = useState({
+    eventName: initialSettings?.eventName || APP_CONFIG.eventName,
+    eventSubtitle: initialSettings?.eventSubtitle || APP_CONFIG.eventSubtitle,
+    logoUrl: initialSettings?.logoUrl || '',
+    locations:
+      initialSettings?.locations?.length > 0 ? initialSettings.locations : APP_CONFIG.locations,
+    submissionsOpen: initialSettings ? initialSettings.submissionsOpen !== false : true,
+    effectiveOpen: initialSettings ? initialSettings.effectiveOpen !== false : true,
+    deadlineAt: initialSettings?.deadlineAt || '',
+    closedMessage:
+      initialSettings?.closedMessage ||
+      'O prazo para envio das músicas foi encerrado pela comissão de formatura.'
+  });
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [activeTab, setActiveTab] = useState('send'); // 'send' | 'lookup'
+
+  // Estado do formulário de envio
+  const [location, setLocation] = useState(() =>
+    siteSettings.locations.length === 1 ? siteSettings.locations[0] : ''
   );
   const [studentName, setStudentName] = useState('');
   const [phone, setPhone] = useState('');
@@ -48,7 +73,7 @@ export default function StudentForm({ onOpenAdmin }) {
   const [previewCurrentSec, setPreviewCurrentSec] = useState(0);
 
   const [selectedFile, setSelectedFile] = useState(null);
-  const [audioMeta, setAudioMeta] = useState(null); // { durationSeconds, durationFormatted }
+  const [audioMeta, setAudioMeta] = useState(null);
   const [validatingAudio, setValidatingAudio] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -59,31 +84,31 @@ export default function StudentForm({ onOpenAdmin }) {
   const [submittedRecord, setSubmittedRecord] = useState(null);
   const [copiedReceipt, setCopiedReceipt] = useState(false);
 
-  const cachedStatus = getCachedFormStatus();
-  const [submissionsOpen, setSubmissionsOpen] = useState(
-    cachedStatus ? cachedStatus.submissionsOpen !== false : true
-  );
-  const [closedMessage, setClosedMessage] = useState(
-    cachedStatus?.closedMessage ||
-      'O prazo para envio das músicas foi encerrado pela comissão de formatura.'
-  );
+  // Estado da consulta de protocolo/telefone
+  const [lookupQuery, setLookupQuery] = useState('');
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState('');
+  const [lookupResults, setLookupResults] = useState(null);
 
   const fileInputRef = useRef(null);
   const previewAudioRef = useRef(null);
   const precomputedShaRef = useRef({ file: null, promise: null });
   const mode = getServiceMode();
 
-  // Revalida status em segundo plano sem travar a abertura instantânea do formulário
+  // Revalida configurações e status em segundo plano sem bloquear a abertura
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const status = await getFormStatus();
+        const fresh = await getFormStatus();
         if (!active) return;
-        setSubmissionsOpen(status.submissionsOpen !== false);
-        if (status.closedMessage) setClosedMessage(status.closedMessage);
+        setSiteSettings(fresh);
+        document.title = `Envio de Música — ${fresh.eventName}`;
+        if (fresh.locations.length === 1) {
+          setLocation(fresh.locations[0]);
+        }
       } catch {
-        // Se falhar a checagem inicial, mantém formulário visível e o servidor valida no envio
+        // Mantém fallback local/cache
       }
     })();
     return () => {
@@ -91,11 +116,21 @@ export default function StudentForm({ onOpenAdmin }) {
     };
   }, []);
 
+  // Relógio da contagem regressiva quando houver prazo automático configurado
+  useEffect(() => {
+    if (!siteSettings.deadlineAt) return undefined;
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [siteSettings.deadlineAt]);
+
   useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
   }, [previewUrl]);
+
+  const countdown = formatCountdownBR(siteSettings.deadlineAt, nowMs);
+  const isOpenNow = siteSettings.submissionsOpen && (!countdown || !countdown.expired);
 
   const formatsLabel = APP_CONFIG.allowedExtensions
     .map((e) => e.replace('.', '').toUpperCase())
@@ -110,6 +145,11 @@ export default function StudentForm({ onOpenAdmin }) {
   const isHeavyFile =
     selectedFile &&
     (selectedFile.size > 10 * 1024 * 1024 || getFileExtension(selectedFile.name) === '.wav');
+
+  const parsedStartPreview = parseStartTimeInput(
+    startTimeInput,
+    audioMeta?.durationSeconds || 0
+  );
 
   async function handleFilePick(file) {
     setErrorMsg('');
@@ -141,7 +181,6 @@ export default function StudentForm({ onOpenAdmin }) {
     setPreviewCurrentSec(0);
     setPreviewUrl(URL.createObjectURL(file));
 
-    // Pré-calcula o SHA-256 em segundo plano enquanto o formando preenche os demais campos
     precomputedShaRef.current = {
       file,
       promise: computeFileSha256(file).catch(() => '')
@@ -159,11 +198,17 @@ export default function StudentForm({ onOpenAdmin }) {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
+  function handleTestStartPoint() {
+    if (!previewAudioRef.current || !parsedStartPreview.valid) return;
+    previewAudioRef.current.currentTime = parsedStartPreview.seconds || 0;
+    previewAudioRef.current.play().catch(() => {});
+  }
+
   function buildReceiptText(record) {
     const protocol = buildProtocolCode(record.id);
     const startDisplay = normalizeStartTimeDisplay(record.start_time) || 'Do início';
     const lines = [
-      `Comprovante de Envio — ${APP_CONFIG.eventName}`,
+      `Comprovante de Envio — ${siteSettings.eventName}`,
       `Protocolo: ${protocol}`,
       `Formando: ${record.student_name}`,
       `Local / Pasta: ${record.location}`,
@@ -179,19 +224,16 @@ export default function StudentForm({ onOpenAdmin }) {
     const text = buildReceiptText(submittedRecord);
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedReceipt(true);
-      setTimeout(() => setCopiedReceipt(false), 2600);
     } catch {
-      // fallback simples
       const ta = document.createElement('textarea');
       ta.value = text;
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
       ta.remove();
-      setCopiedReceipt(true);
-      setTimeout(() => setCopiedReceipt(false), 2600);
     }
+    setCopiedReceipt(true);
+    setTimeout(() => setCopiedReceipt(false), 2600);
   }
 
   async function handleSubmit(event) {
@@ -261,6 +303,21 @@ export default function StudentForm({ onOpenAdmin }) {
     }
   }
 
+  async function handleLookupSubmit(event) {
+    event.preventDefault();
+    setLookupError('');
+    setLookupResults(null);
+    setLookupLoading(true);
+    try {
+      const matches = await checkProtocolStatus(lookupQuery);
+      setLookupResults(matches);
+    } catch (err) {
+      setLookupError(err?.message || 'Erro ao consultar status.');
+    } finally {
+      setLookupLoading(false);
+    }
+  }
+
   return (
     <>
       {mode === 'demo' && (
@@ -273,376 +330,536 @@ export default function StudentForm({ onOpenAdmin }) {
       <main className="page-wrapper">
         <div className="form-container">
           <header className="hero-header">
-            <div className="hero-icon">
-              <GraduationCap size={22} />
-            </div>
-            <h1 className="hero-title">{APP_CONFIG.eventName}</h1>
-            <p className="hero-subtitle">{APP_CONFIG.eventSubtitle}</p>
-          </header>
-
-          <section className="card">
-            {errorMsg && (
-              <div className="alert alert-error" role="alert">
-                <AlertCircle size={18} style={{ flexShrink: 0 }} />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {!submissionsOpen ? (
-              <div className="closed-state">
-                <div className="closed-icon">
-                  <CalendarX2 size={34} />
-                </div>
-                <h2>Prazo de envio encerrado</h2>
-                <p>{closedMessage}</p>
-              </div>
-            ) : submittedRecord ? (
-              <div className="success-state">
-                <div className="success-icon">
-                  <CheckCircle2 size={36} />
-                </div>
-                <h2>Música recebida e verificada!</h2>
-                <p>
-                  Seu áudio foi salvo com integridade confirmada (SHA-256). Guarde ou copie seu
-                  comprovante abaixo:
-                </p>
-
-                <div className="receipt-card">
-                  <div className="receipt-row">
-                    <span>Protocolo</span>
-                    <strong className="receipt-protocol">
-                      {buildProtocolCode(submittedRecord.id)}
-                    </strong>
-                  </div>
-                  <div className="receipt-row">
-                    <span>Formando</span>
-                    <strong>{submittedRecord.student_name}</strong>
-                  </div>
-                  <div className="receipt-row">
-                    <span>Local / Pasta</span>
-                    <strong>{submittedRecord.location}</strong>
-                  </div>
-                  <div className="receipt-row">
-                    <span>Arquivo</span>
-                    <strong>{submittedRecord.download_filename}</strong>
-                  </div>
-                  <div className="receipt-row">
-                    <span>Duração / Início</span>
-                    <strong>
-                      {submittedRecord.duration_formatted || '—'} •{' '}
-                      {normalizeStartTimeDisplay(submittedRecord.start_time)
-                        ? `A partir de ${normalizeStartTimeDisplay(submittedRecord.start_time)}`
-                        : 'Do início'}
-                    </strong>
-                  </div>
-                  <div className="receipt-row">
-                    <span>Data / Hora</span>
-                    <strong>{formatDateBR(submittedRecord.created_at)}</strong>
-                  </div>
-                </div>
-
-                <div className="receipt-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={handleCopyReceipt}
-                  >
-                    {copiedReceipt ? <Check size={16} /> : <Copy size={16} />}
-                    <span>{copiedReceipt ? 'Comprovante copiado!' : 'Copiar comprovante'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => {
-                      setSubmittedRecord(null);
-                      setErrorMsg('');
-                    }}
-                  >
-                    Enviar outra música
-                  </button>
-                </div>
+            {siteSettings.logoUrl ? (
+              <div className="hero-logo-wrap">
+                <img
+                  src={siteSettings.logoUrl}
+                  alt={siteSettings.eventName}
+                  className="hero-logo-img"
+                />
               </div>
             ) : (
-              <form onSubmit={handleSubmit} noValidate>
-                {/* Campo Local / Pasta */}
-                <div className="field-group">
-                  <label className="field-label" htmlFor="locationSelect">
-                    <span>Local da formatura (Pasta)</span>
-                    <span className="field-hint">Obrigatório</span>
-                  </label>
+              <div className="hero-icon">
+                <GraduationCap size={22} />
+              </div>
+            )}
+            <h1 className="hero-title">{siteSettings.eventName}</h1>
+            <p className="hero-subtitle">{siteSettings.eventSubtitle}</p>
 
-                  {APP_CONFIG.locations.length <= 6 ? (
-                    <div className="location-grid" role="radiogroup" aria-label="Local da formatura">
-                      {APP_CONFIG.locations.map((loc) => {
-                        const isActive = location === loc;
-                        return (
-                          <button
-                            key={loc}
-                            type="button"
-                            role="radio"
-                            aria-checked={isActive}
-                            className={`location-option ${isActive ? 'active' : ''}`}
-                            onClick={() => {
-                              setLocation(loc);
-                              setErrorMsg('');
-                            }}
-                          >
-                            <MapPin size={17} />
-                            <span>{loc}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <select
-                      id="locationSelect"
-                      className="input-control"
-                      value={location}
-                      onChange={(e) => {
-                        setLocation(e.target.value);
-                        setErrorMsg('');
-                      }}
-                      required
-                    >
-                      <option value="">Selecione o local...</option>
-                      {APP_CONFIG.locations.map((loc) => (
-                        <option key={loc} value={loc}>
-                          {loc}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
+            {isOpenNow && countdown && !countdown.expired && (
+              <div className="deadline-pill">
+                <CalendarClock size={14} />
+                <span>
+                  Prazo até <strong>{formatDateBR(siteSettings.deadlineAt)}</strong> • faltam{' '}
+                  <strong>{countdown.text}</strong>
+                </span>
+              </div>
+            )}
+          </header>
 
-                {/* Nome completo */}
-                <div className="field-group">
-                  <label className="field-label" htmlFor="studentName">
-                    <span>Nome completo do formando</span>
-                    <span className="field-hint">Obrigatório</span>
-                  </label>
+          {/* Navegação discreta: Enviar música | Consultar status */}
+          <div className="public-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'send'}
+              className={`public-tab ${activeTab === 'send' ? 'active' : ''}`}
+              onClick={() => setActiveTab('send')}
+            >
+              <Upload size={14} />
+              <span>Enviar música</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'lookup'}
+              className={`public-tab ${activeTab === 'lookup' ? 'active' : ''}`}
+              onClick={() => setActiveTab('lookup')}
+            >
+              <Search size={14} />
+              <span>Já enviei (consultar status)</span>
+            </button>
+          </div>
+
+          <section className="card">
+            {activeTab === 'lookup' ? (
+              <div>
+                <h2 className="lookup-title">Consultar status do seu envio</h2>
+                <p className="lookup-sub">
+                  Digite o código de protocolo (ex.: <strong>#A1B2C3D4</strong>) ou o telefone
+                  informado no envio.
+                </p>
+
+                {lookupError && (
+                  <div className="alert alert-error" role="alert">
+                    <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                    <span>{lookupError}</span>
+                  </div>
+                )}
+
+                <form className="lookup-form" onSubmit={handleLookupSubmit}>
                   <input
-                    id="studentName"
                     type="text"
                     className="input-control"
-                    placeholder="Ex.: Maria Clara Oliveira"
-                    autoComplete="name"
-                    maxLength={120}
-                    value={studentName}
-                    onChange={(e) => {
-                      setStudentName(e.target.value);
-                      setErrorMsg('');
-                    }}
+                    placeholder="Ex.: #A1B2C3D4 ou (77) 99999-9999"
+                    value={lookupQuery}
+                    onChange={(e) => setLookupQuery(e.target.value)}
                     required
                   />
-                  {filenamePreview && (
-                    <div className="filename-preview">
-                      <FolderOpen size={14} />
-                      <span>Será salvo em:</span>
-                      <strong>
-                        {location ? `${location} / ` : ''}
-                        {filenamePreview}
-                      </strong>
-                    </div>
-                  )}
-                </div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={lookupLoading}
+                  >
+                    <Search size={16} />
+                    <span>{lookupLoading ? 'Buscando...' : 'Consultar'}</span>
+                  </button>
+                </form>
 
-                {/* Telefone */}
-                <div className="field-group">
-                  <label className="field-label" htmlFor="studentPhone">
-                    <span>Telefone / WhatsApp</span>
-                    <span className="field-hint">Com DDD</span>
-                  </label>
-                  <input
-                    id="studentPhone"
-                    type="tel"
-                    inputMode="numeric"
-                    className="input-control"
-                    placeholder="(77) 99999-9999"
-                    autoComplete="tel"
-                    maxLength={15}
-                    value={phone}
-                    onChange={(e) => {
-                      setPhone(formatPhoneBR(e.target.value));
-                      setErrorMsg('');
-                    }}
-                    required
-                  />
-                </div>
-
-                {/* Upload da música */}
-                <div className="field-group">
-                  <label className="field-label" htmlFor="audioFile">
-                    <span>Arquivo da música</span>
-                    <span className="field-hint">
-                      {formatsLabel} • até {APP_CONFIG.maxFileSizeMB} MB
-                    </span>
-                  </label>
-
-                  {!selectedFile ? (
-                    <div
-                      className={`dropzone ${isDragging ? 'drag-over' : ''}`}
-                      onDragEnter={(e) => {
-                        e.preventDefault();
-                        setIsDragging(true);
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setIsDragging(true);
-                      }}
-                      onDragLeave={(e) => {
-                        e.preventDefault();
-                        setIsDragging(false);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setIsDragging(false);
-                        const dropped = e.dataTransfer?.files?.[0];
-                        if (dropped) handleFilePick(dropped);
-                      }}
-                    >
-                      <div className="dropzone-icon">
-                        <Music size={24} />
+                {lookupResults !== null && (
+                  <div className="lookup-results">
+                    {lookupResults.length === 0 ? (
+                      <div className="lookup-empty">
+                        Nenhum envio encontrado para "{lookupQuery}". Confira o protocolo ou número
+                        digitado.
                       </div>
-                      <p className="dropzone-title">
-                        {validatingAudio
-                          ? 'Verificando se o áudio é reproduzível...'
-                          : 'Toque para escolher ou arraste o áudio aqui'}
-                      </p>
-                      <p className="dropzone-sub">
-                        Verificação automática contra arquivos corrompidos
-                      </p>
-                      <input
-                        ref={fileInputRef}
-                        id="audioFile"
-                        type="file"
-                        accept=".mp3,.wav,.m4a,.ogg,audio/*"
-                        disabled={validatingAudio}
-                        onChange={(e) => {
-                          const picked = e.target.files?.[0];
-                          if (picked) handleFilePick(picked);
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <div className="file-selected-card">
-                      <div className="file-selected-top">
-                        <div className="file-meta">
-                          <div className="file-name">{selectedFile.name}</div>
-                          <div className="file-size-row">
-                            <span>{formatBytes(selectedFile.size)}</span>
-                            {audioMeta?.durationFormatted && (
-                              <span className="inline-meta-chip">
-                                <Clock size={12} />
-                                {audioMeta.durationFormatted}
-                              </span>
-                            )}
-                            <span className="verified-chip">
-                              <ShieldCheck size={13} />
-                              Áudio verificado
-                            </span>
+                    ) : (
+                      lookupResults.map((item) => {
+                        const dur = normalizeDurationDisplay(item.duration_formatted);
+                        const start = normalizeStartTimeDisplay(item.start_time) || 'Do início';
+                        return (
+                          <div className="receipt-card" key={`${item.protocol}-${item.created_at}`}>
+                            <div className="lookup-status-top">
+                              <span className="receipt-protocol">{item.protocol}</span>
+                              {item.reviewed ? (
+                                <span className="verified-chip">
+                                  <CheckCircle2 size={13} />
+                                  Conferida pela organização
+                                </span>
+                              ) : (
+                                <span className="pending-chip">
+                                  <Clock size={12} />
+                                  Recebida • aguardando conferência
+                                </span>
+                              )}
+                            </div>
+                            <div className="receipt-row">
+                              <span>Formando</span>
+                              <strong>{item.student_name}</strong>
+                            </div>
+                            <div className="receipt-row">
+                              <span>Local / Pasta</span>
+                              <strong>{item.location}</strong>
+                            </div>
+                            <div className="receipt-row">
+                              <span>Arquivo</span>
+                              <strong>{item.download_filename}</strong>
+                            </div>
+                            <div className="receipt-row">
+                              <span>Duração / Início</span>
+                              <strong>
+                                {dur} • {start}
+                              </strong>
+                            </div>
+                            <div className="receipt-row">
+                              <span>Enviado em</span>
+                              <strong>{formatDateBR(item.created_at)}</strong>
+                            </div>
                           </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={clearFile}
-                          disabled={isSubmitting}
-                        >
-                          Trocar
-                        </button>
-                      </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                {errorMsg && (
+                  <div className="alert alert-error" role="alert">
+                    <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
 
-                      {previewUrl && (
-                        <audio
-                          ref={previewAudioRef}
-                          className="audio-preview"
-                          src={previewUrl}
-                          controls
-                          preload="metadata"
-                          onTimeUpdate={(e) =>
-                            setPreviewCurrentSec(Math.floor(e.currentTarget.currentTime || 0))
-                          }
-                        />
-                      )}
-
-                      {isHeavyFile && (
-                        <div className="heavy-file-tip">
-                          <Info size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                          <span>
-                            Arquivo grande ({formatBytes(selectedFile.size)}): o envio pode levar
-                            alguns segundos extras. Se preferir mais rapidez, use formato{' '}
-                            <strong>.MP3</strong>.
-                          </span>
-                        </div>
-                      )}
+                {!isOpenNow ? (
+                  <div className="closed-state">
+                    <div className="closed-icon">
+                      <CalendarX2 size={34} />
                     </div>
-                  )}
-                </div>
+                    <h2>Prazo de envio encerrado</h2>
+                    <p>{siteSettings.closedMessage}</p>
+                  </div>
+                ) : submittedRecord ? (
+                  <div className="success-state">
+                    <div className="success-icon">
+                      <CheckCircle2 size={36} />
+                    </div>
+                    <h2>Música recebida e verificada!</h2>
+                    <p>
+                      Seu áudio foi salvo com integridade confirmada (SHA-256). Guarde ou copie seu
+                      comprovante abaixo:
+                    </p>
 
-                {/* Campo opcional: Minuto de entrada */}
-                <div className="field-group">
-                  <label className="field-label" htmlFor="startTimeInput">
-                    <span>Minuto de entrada da música</span>
-                    <span className="field-hint">Opcional</span>
-                  </label>
-                  <div className="start-time-row">
-                    <input
-                      id="startTimeInput"
-                      type="text"
-                      className="input-control"
-                      placeholder="Ex.: 0:45 (deixe em branco para tocar do início)"
-                      maxLength={8}
-                      value={startTimeInput}
-                      onChange={(e) => {
-                        setStartTimeInput(e.target.value);
-                        setErrorMsg('');
-                      }}
-                    />
-                    {selectedFile && previewCurrentSec > 0 && (
+                    <div className="receipt-card">
+                      <div className="receipt-row">
+                        <span>Protocolo</span>
+                        <strong className="receipt-protocol">
+                          {buildProtocolCode(submittedRecord.id)}
+                        </strong>
+                      </div>
+                      <div className="receipt-row">
+                        <span>Formando</span>
+                        <strong>{submittedRecord.student_name}</strong>
+                      </div>
+                      <div className="receipt-row">
+                        <span>Local / Pasta</span>
+                        <strong>{submittedRecord.location}</strong>
+                      </div>
+                      <div className="receipt-row">
+                        <span>Arquivo</span>
+                        <strong>{submittedRecord.download_filename}</strong>
+                      </div>
+                      <div className="receipt-row">
+                        <span>Duração / Início</span>
+                        <strong>
+                          {submittedRecord.duration_formatted || '—'} •{' '}
+                          {normalizeStartTimeDisplay(submittedRecord.start_time)
+                            ? `A partir de ${normalizeStartTimeDisplay(submittedRecord.start_time)}`
+                            : 'Do início'}
+                        </strong>
+                      </div>
+                      <div className="receipt-row">
+                        <span>Data / Hora</span>
+                        <strong>{formatDateBR(submittedRecord.created_at)}</strong>
+                      </div>
+                    </div>
+
+                    <div className="receipt-actions">
                       <button
                         type="button"
-                        className="btn btn-secondary btn-sm"
-                        title="Preencher com o minuto atual do player acima"
+                        className="btn btn-primary"
+                        onClick={handleCopyReceipt}
+                      >
+                        {copiedReceipt ? <Check size={16} /> : <Copy size={16} />}
+                        <span>
+                          {copiedReceipt ? 'Comprovante copiado!' : 'Copiar comprovante'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
                         onClick={() => {
-                          setStartTimeInput(formatDuration(previewCurrentSec));
+                          setSubmittedRecord(null);
                           setErrorMsg('');
                         }}
                       >
-                        <Scissors size={13} />
-                        <span>Usar {formatDuration(previewCurrentSec)}</span>
+                        Enviar outra música
                       </button>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-block"
-                  disabled={isSubmitting || validatingAudio}
-                >
-                  <Upload size={18} />
-                  <span>{isSubmitting ? 'Enviando e verificando...' : 'Enviar Minha Música'}</span>
-                </button>
-
-                {isSubmitting && (
-                  <div className="progress-wrapper">
-                    <div className="progress-header">
-                      <span>{progress.label}</span>
-                      <span>{Math.round(progress.percent)}%</span>
                     </div>
-                    <div className="progress-track">
-                      <div
-                        className={`progress-bar ${progress.stage === 'processing' ? 'processing' : ''}`}
-                        style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmit} noValidate>
+                    {/* Campo Local / Pasta */}
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="locationSelect">
+                        <span>Local da formatura (Pasta)</span>
+                        <span className="field-hint">Obrigatório</span>
+                      </label>
+
+                      {siteSettings.locations.length <= 6 ? (
+                        <div
+                          className="location-grid"
+                          role="radiogroup"
+                          aria-label="Local da formatura"
+                        >
+                          {siteSettings.locations.map((loc) => {
+                            const isActive = location === loc;
+                            return (
+                              <button
+                                key={loc}
+                                type="button"
+                                role="radio"
+                                aria-checked={isActive}
+                                className={`location-option ${isActive ? 'active' : ''}`}
+                                onClick={() => {
+                                  setLocation(loc);
+                                  setErrorMsg('');
+                                }}
+                              >
+                                <MapPin size={17} />
+                                <span>{loc}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <select
+                          id="locationSelect"
+                          className="input-control"
+                          value={location}
+                          onChange={(e) => {
+                            setLocation(e.target.value);
+                            setErrorMsg('');
+                          }}
+                          required
+                        >
+                          <option value="">Selecione o local...</option>
+                          {siteSettings.locations.map((loc) => (
+                            <option key={loc} value={loc}>
+                              {loc}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    {/* Nome completo */}
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="studentName">
+                        <span>Nome completo do formando</span>
+                        <span className="field-hint">Obrigatório</span>
+                      </label>
+                      <input
+                        id="studentName"
+                        type="text"
+                        className="input-control"
+                        placeholder="Ex.: Maria Clara Oliveira"
+                        autoComplete="name"
+                        maxLength={120}
+                        value={studentName}
+                        onChange={(e) => {
+                          setStudentName(e.target.value);
+                          setErrorMsg('');
+                        }}
+                        required
+                      />
+                      {filenamePreview && (
+                        <div className="filename-preview">
+                          <FolderOpen size={14} />
+                          <span>Será salvo em:</span>
+                          <strong>
+                            {location ? `${location} / ` : ''}
+                            {filenamePreview}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Telefone */}
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="studentPhone">
+                        <span>Telefone / WhatsApp</span>
+                        <span className="field-hint">Com DDD</span>
+                      </label>
+                      <input
+                        id="studentPhone"
+                        type="tel"
+                        inputMode="numeric"
+                        className="input-control"
+                        placeholder="(77) 99999-9999"
+                        autoComplete="tel"
+                        maxLength={15}
+                        value={phone}
+                        onChange={(e) => {
+                          setPhone(formatPhoneBR(e.target.value));
+                          setErrorMsg('');
+                        }}
+                        required
                       />
                     </div>
-                    <p className="progress-tip">
-                      Não feche esta página até aparecer a confirmação — áudios maiores podem levar
-                      alguns segundos.
-                    </p>
-                  </div>
+
+                    {/* Upload da música */}
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="audioFile">
+                        <span>Arquivo da música</span>
+                        <span className="field-hint">
+                          {formatsLabel} • até {APP_CONFIG.maxFileSizeMB} MB
+                        </span>
+                      </label>
+
+                      {!selectedFile ? (
+                        <div
+                          className={`dropzone ${isDragging ? 'drag-over' : ''}`}
+                          onDragEnter={(e) => {
+                            e.preventDefault();
+                            setIsDragging(true);
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            setIsDragging(true);
+                          }}
+                          onDragLeave={(e) => {
+                            e.preventDefault();
+                            setIsDragging(false);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setIsDragging(false);
+                            const dropped = e.dataTransfer?.files?.[0];
+                            if (dropped) handleFilePick(dropped);
+                          }}
+                        >
+                          <div className="dropzone-icon">
+                            <Music size={24} />
+                          </div>
+                          <p className="dropzone-title">
+                            {validatingAudio
+                              ? 'Verificando se o áudio é reproduzível...'
+                              : 'Toque para escolher ou arraste o áudio aqui'}
+                          </p>
+                          <p className="dropzone-sub">
+                            Verificação automática contra arquivos corrompidos
+                          </p>
+                          <input
+                            ref={fileInputRef}
+                            id="audioFile"
+                            type="file"
+                            accept=".mp3,.wav,.m4a,.ogg,audio/*"
+                            disabled={validatingAudio}
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0];
+                              if (picked) handleFilePick(picked);
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <div className="file-selected-card">
+                          <div className="file-selected-top">
+                            <div className="file-meta">
+                              <div className="file-name">{selectedFile.name}</div>
+                              <div className="file-size-row">
+                                <span>{formatBytes(selectedFile.size)}</span>
+                                {audioMeta?.durationFormatted && (
+                                  <span className="inline-meta-chip">
+                                    <Clock size={12} />
+                                    {audioMeta.durationFormatted}
+                                  </span>
+                                )}
+                                <span className="verified-chip">
+                                  <ShieldCheck size={13} />
+                                  Áudio verificado
+                                </span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={clearFile}
+                              disabled={isSubmitting}
+                            >
+                              Trocar
+                            </button>
+                          </div>
+
+                          {previewUrl && (
+                            <audio
+                              ref={previewAudioRef}
+                              className="audio-preview"
+                              src={previewUrl}
+                              controls
+                              preload="metadata"
+                              onTimeUpdate={(e) =>
+                                setPreviewCurrentSec(Math.floor(e.currentTarget.currentTime || 0))
+                              }
+                            />
+                          )}
+
+                          {isHeavyFile && (
+                            <div className="heavy-file-tip">
+                              <Info size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                              <span>
+                                Arquivo grande ({formatBytes(selectedFile.size)}): o envio pode
+                                levar alguns segundos extras. Se preferir mais rapidez, use formato{' '}
+                                <strong>.MP3</strong>.
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Campo opcional: Minuto de entrada */}
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="startTimeInput">
+                        <span>Minuto de entrada da música</span>
+                        <span className="field-hint">Opcional</span>
+                      </label>
+                      <div className="start-time-row">
+                        <input
+                          id="startTimeInput"
+                          type="text"
+                          className="input-control"
+                          placeholder="Ex.: 0:45 (deixe em branco para tocar do início)"
+                          maxLength={8}
+                          value={startTimeInput}
+                          onChange={(e) => {
+                            setStartTimeInput(e.target.value);
+                            setErrorMsg('');
+                          }}
+                        />
+                        {selectedFile && previewCurrentSec > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            title="Preencher com o minuto atual do player acima"
+                            onClick={() => {
+                              setStartTimeInput(formatDuration(previewCurrentSec));
+                              setErrorMsg('');
+                            }}
+                          >
+                            <Scissors size={13} />
+                            <span>Usar {formatDuration(previewCurrentSec)}</span>
+                          </button>
+                        )}
+                        {selectedFile &&
+                          startTimeInput.trim() &&
+                          parsedStartPreview.valid &&
+                          parsedStartPreview.seconds > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              title="Ouvir a partir desse minuto"
+                              onClick={handleTestStartPoint}
+                            >
+                              <Play size={13} />
+                              <span>Testar</span>
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-block"
+                      disabled={isSubmitting || validatingAudio}
+                    >
+                      <Upload size={18} />
+                      <span>
+                        {isSubmitting ? 'Enviando e verificando...' : 'Enviar Minha Música'}
+                      </span>
+                    </button>
+
+                    {isSubmitting && (
+                      <div className="progress-wrapper">
+                        <div className="progress-header">
+                          <span>{progress.label}</span>
+                          <span>{Math.round(progress.percent)}%</span>
+                        </div>
+                        <div className="progress-track">
+                          <div
+                            className={`progress-bar ${progress.stage === 'processing' ? 'processing' : ''}`}
+                            style={{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }}
+                          />
+                        </div>
+                        <p className="progress-tip">
+                          Não feche esta página até aparecer a confirmação — áudios maiores podem
+                          levar alguns segundos.
+                        </p>
+                      </div>
+                    )}
+                  </form>
                 )}
-              </form>
+              </>
             )}
           </section>
 

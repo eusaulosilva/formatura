@@ -1,13 +1,14 @@
 /**
  * Camada de serviço unificada:
- * - Modo Google Drive + Planilhas (via Google Apps Script) com verificação SHA-256 + backup automático
- * - Cache em memória de áudios baixados (Ouvir -> Baixar -> ZIP sem baixar o mesmo arquivo 2x)
- * - Cache rápido de status do formulário para abertura instantânea
- * - Modo Demonstração Local (IndexedDB no navegador) para testes imediatos
+ * - Modo Google Drive + Planilhas (via Google Apps Script) com SHA-256, backup automático,
+ *   configurações dinâmicas, prazo automático, consulta por protocolo e aviso por e-mail
+ * - Cache LRU em memória de áudios baixados (Ouvir -> Baixar -> ZIP -> Modo Mesa de Som)
+ * - Modo Demonstração Local (IndexedDB + localStorage) para testes imediatos
  */
 import { APP_CONFIG, isAppsScriptConfigured } from '../config.js';
 import {
   base64ToBlob,
+  buildProtocolCode,
   buildUniqueDownloadFilename,
   computeFileSha256,
   fileToBase64,
@@ -21,28 +22,31 @@ import {
 const DEMO_DB_NAME = 'formatura_drive_demo_v2';
 const DEMO_STORE_NAME = 'submissions';
 const SESSION_TOKEN_KEY = 'formatura_admin_session_token';
-const DEMO_STATUS_KEY = 'formatura_demo_submissions_status';
-const FORM_STATUS_CACHE_KEY = 'formatura_form_status_cache_v1';
+const DEMO_SETTINGS_KEY = 'formatura_demo_settings_v2';
+const PUBLIC_SETTINGS_CACHE_KEY = 'formatura_public_settings_cache_v2';
 const DEFAULT_CLOSED_MESSAGE =
   'O prazo para envio das músicas foi encerrado pela comissão de formatura.';
 
-// Cache LRU em memória para áudios baixados no Painel Admin (evita re-download ao Ouvir + Baixar + ZIP)
-const MAX_CACHED_BLOBS = 25;
-const MAX_CACHED_BYTES = 140 * 1024 * 1024;
+// Cache LRU em memória para áudios baixados no Painel Admin e Modo Mesa de Som
+const MAX_CACHED_BLOBS = 80;
+const MAX_CACHED_BYTES = 350 * 1024 * 1024;
 const audioBlobCache = new Map();
 let audioBlobCacheBytes = 0;
+
+export function isAudioBlobCached(fileId) {
+  return Boolean(fileId && audioBlobCache.has(fileId));
+}
 
 function getCachedAudioBlob(fileId) {
   if (!fileId || !audioBlobCache.has(fileId)) return null;
   const blob = audioBlobCache.get(fileId);
-  // Move para o final (LRU)
   audioBlobCache.delete(fileId);
   audioBlobCache.set(fileId, blob);
   return blob;
 }
 
 function putCachedAudioBlob(fileId, blob) {
-  if (!fileId || !blob || blob.size > 25 * 1024 * 1024) return;
+  if (!fileId || !blob || blob.size > 30 * 1024 * 1024) return;
   if (audioBlobCache.has(fileId)) {
     audioBlobCacheBytes -= audioBlobCache.get(fileId).size;
     audioBlobCache.delete(fileId);
@@ -72,49 +76,80 @@ function clearAudioBlobCache() {
   audioBlobCacheBytes = 0;
 }
 
-function readDemoStatus() {
-  try {
-    const raw = localStorage.getItem(DEMO_STATUS_KEY);
-    if (!raw) {
-      return { submissionsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE };
+function normalizeSettingsPayload(raw = {}) {
+  const submissionsOpen = raw.manualOpen !== undefined
+    ? raw.manualOpen !== false
+    : raw.submissionsOpen !== false;
+  const deadlineAt = String(raw.deadlineAt || '').trim();
+  let deadlineExpired = false;
+  if (deadlineAt) {
+    const ms = new Date(deadlineAt).getTime();
+    if (!Number.isNaN(ms) && Date.now() > ms) {
+      deadlineExpired = true;
     }
-    const parsed = JSON.parse(raw);
-    return {
-      submissionsOpen: parsed.submissionsOpen !== false,
-      closedMessage: parsed.closedMessage || DEFAULT_CLOSED_MESSAGE
-    };
-  } catch {
-    return { submissionsOpen: true, closedMessage: DEFAULT_CLOSED_MESSAGE };
   }
+  const effectiveOpen =
+    raw.effectiveOpen !== undefined
+      ? Boolean(raw.effectiveOpen) && !deadlineExpired
+      : submissionsOpen && !deadlineExpired;
+
+  const locations =
+    Array.isArray(raw.locations) && raw.locations.length > 0
+      ? raw.locations
+      : APP_CONFIG.locations;
+
+  return {
+    eventName: String(raw.eventName || '').trim() || APP_CONFIG.eventName,
+    eventSubtitle: String(raw.eventSubtitle || '').trim() || APP_CONFIG.eventSubtitle,
+    logoUrl: String(raw.logoUrl || '').trim(),
+    locations,
+    submissionsOpen,
+    deadlineAt,
+    effectiveOpen,
+    closedMessage: String(raw.closedMessage || '').trim() || DEFAULT_CLOSED_MESSAGE,
+    notifyEmail: String(raw.notifyEmail || '').trim(),
+    notifyOnUpload: Boolean(raw.notifyOnUpload)
+  };
+}
+
+function readDemoSettings() {
+  try {
+    const raw = localStorage.getItem(DEMO_SETTINGS_KEY);
+    if (!raw) return normalizeSettingsPayload({});
+    return normalizeSettingsPayload(JSON.parse(raw));
+  } catch {
+    return normalizeSettingsPayload({});
+  }
+}
+
+function writeDemoSettings(partial) {
+  const current = readDemoSettings();
+  const merged = normalizeSettingsPayload({ ...current, ...partial });
+  localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(merged));
+  return merged;
 }
 
 export function getServiceMode() {
   return isAppsScriptConfigured() ? 'google' : 'demo';
 }
 
-/**
- * Lê instantaneamente o último status conhecido (cache local) para evitar tela de loading bloqueante.
- */
 export function getCachedFormStatus() {
   if (getServiceMode() === 'demo') {
-    return readDemoStatus();
+    return readDemoSettings();
   }
   try {
-    const raw = sessionStorage.getItem(FORM_STATUS_CACHE_KEY);
+    const raw = sessionStorage.getItem(PUBLIC_SETTINGS_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return {
-      submissionsOpen: parsed.submissionsOpen !== false,
-      closedMessage: parsed.closedMessage || DEFAULT_CLOSED_MESSAGE
-    };
+    return normalizeSettingsPayload(JSON.parse(raw));
   } catch {
     return null;
   }
 }
 
-function saveCachedFormStatus(status) {
+function saveCachedPublicSettings(settings) {
   try {
-    sessionStorage.setItem(FORM_STATUS_CACHE_KEY, JSON.stringify(status));
+    const { notifyEmail, notifyOnUpload, ...pub } = settings;
+    sessionStorage.setItem(PUBLIC_SETTINGS_CACHE_KEY, JSON.stringify(pub));
   } catch {
     // ignora storage bloqueado
   }
@@ -122,25 +157,32 @@ function saveCachedFormStatus(status) {
 
 export async function getFormStatus() {
   if (getServiceMode() === 'demo') {
-    return readDemoStatus();
+    return readDemoSettings();
   }
 
   const data = await callAppsScript({ action: 'status' });
-  const status = {
-    submissionsOpen: data.submissionsOpen !== false,
-    closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
-  };
-  saveCachedFormStatus(status);
-  return status;
+  const settings = normalizeSettingsPayload({
+    eventName: data.eventName,
+    eventSubtitle: data.eventSubtitle,
+    logoUrl: data.logoUrl,
+    locations: data.locations,
+    manualOpen: data.manualOpen !== undefined ? data.manualOpen : data.submissionsOpen,
+    effectiveOpen: data.submissionsOpen,
+    deadlineAt: data.deadlineAt,
+    closedMessage: data.closedMessage
+  });
+  saveCachedPublicSettings(settings);
+  return settings;
 }
 
 export async function setSubmissionsStatus({ submissionsOpen, closedMessage }) {
   const cleanMessage = String(closedMessage || '').trim() || DEFAULT_CLOSED_MESSAGE;
 
   if (getServiceMode() === 'demo') {
-    const next = { submissionsOpen: Boolean(submissionsOpen), closedMessage: cleanMessage };
-    localStorage.setItem(DEMO_STATUS_KEY, JSON.stringify(next));
-    return next;
+    return writeDemoSettings({
+      submissionsOpen: Boolean(submissionsOpen),
+      closedMessage: cleanMessage
+    });
   }
 
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
@@ -150,12 +192,80 @@ export async function setSubmissionsStatus({ submissionsOpen, closedMessage }) {
     submissionsOpen: Boolean(submissionsOpen),
     closedMessage: cleanMessage
   });
-  const next = {
-    submissionsOpen: data.submissionsOpen !== false,
-    closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
-  };
-  saveCachedFormStatus(next);
-  return next;
+  const settings = normalizeSettingsPayload(
+    data.settings || {
+      submissionsOpen: data.submissionsOpen,
+      effectiveOpen: data.effectiveOpen,
+      closedMessage: data.closedMessage
+    }
+  );
+  saveCachedPublicSettings(settings);
+  return settings;
+}
+
+export async function saveAdminSettings(nextSettings) {
+  if (getServiceMode() === 'demo') {
+    return writeDemoSettings(nextSettings);
+  }
+
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  const data = await callAppsScript({
+    action: 'save_settings',
+    token,
+    eventName: nextSettings.eventName,
+    eventSubtitle: nextSettings.eventSubtitle,
+    logoUrl: nextSettings.logoUrl,
+    locations: nextSettings.locations,
+    deadlineAt: nextSettings.deadlineAt,
+    notifyEmail: nextSettings.notifyEmail,
+    notifyOnUpload: Boolean(nextSettings.notifyOnUpload)
+  });
+  const settings = normalizeSettingsPayload(data.settings || nextSettings);
+  saveCachedPublicSettings(settings);
+  return settings;
+}
+
+export async function checkProtocolStatus(query) {
+  const cleanQuery = String(query || '').trim();
+  if (cleanQuery.length < 4) {
+    throw new Error('Digite o protocolo (ex.: #A1B2C3D4) ou seu telefone com DDD.');
+  }
+
+  if (getServiceMode() === 'demo') {
+    const records = await demoGetAllRecords();
+    const cleanProto = cleanQuery.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const digits = cleanQuery.replace(/\D/g, '');
+    const isPhone = digits.length >= 10 && digits.length <= 13;
+
+    const matches = records
+      .filter((item) => {
+        const proto = buildProtocolCode(item.id).replace('#', '');
+        const itemDigits = String(item.phone || '').replace(/\D/g, '');
+        const protoHit = cleanProto.length >= 6 && proto === cleanProto.slice(0, 8);
+        const phoneHit =
+          isPhone &&
+          itemDigits.length >= 10 &&
+          (itemDigits === digits || `55${itemDigits}` === digits || itemDigits === `55${digits}`);
+        return protoHit || phoneHit;
+      })
+      .map((item) => ({
+        protocol: buildProtocolCode(item.id),
+        student_name: item.student_name,
+        location: item.location,
+        download_filename: item.download_filename,
+        duration_formatted: item.duration_formatted,
+        start_time: item.start_time,
+        reviewed: Boolean(item.reviewed),
+        created_at: item.created_at
+      }));
+    return matches;
+  }
+
+  const data = await callAppsScript({
+    action: 'check_protocol',
+    query: cleanQuery
+  });
+  return data.matches || [];
 }
 
 /* ============================
@@ -190,10 +300,6 @@ async function callAppsScript(payload) {
   return data;
 }
 
-/**
- * Envio via fetch() com Content-Type text/plain (sem preflight CORS OPTIONS).
- * Mantém a barra de progresso animada e informativa durante todas as etapas.
- */
 async function callAppsScriptUpload(payload, originalFileSize, onProgress) {
   let currentPercent = 28;
   const estimatedSeconds = Math.max(4, Math.min(25, Math.ceil(originalFileSize / (600 * 1024)) + 3));
@@ -319,9 +425,9 @@ export async function submitStudentSong({
   }
 
   if (getServiceMode() === 'demo') {
-    const demoStatus = readDemoStatus();
-    if (!demoStatus.submissionsOpen) {
-      throw new Error(`Prazo de envio encerrado. ${demoStatus.closedMessage}`);
+    const demoSettings = readDemoSettings();
+    if (!demoSettings.effectiveOpen) {
+      throw new Error(`Prazo de envio encerrado. ${demoSettings.closedMessage}`);
     }
 
     onProgress?.(20, 'Calculando assinatura de integridade (SHA-256)...', 'preparing');
@@ -330,7 +436,6 @@ export async function submitStudentSong({
     onProgress?.(50, 'Verificando pasta local...', 'uploading');
     const existing = await demoGetAllRecords();
 
-    // Bloqueio contra envio duplicado idêntico pelo mesmo aluno na mesma pasta
     const duplicate = existing.find(
       (r) =>
         r.location.toLowerCase() === cleanLocation.toLowerCase() &&
@@ -379,7 +484,6 @@ export async function submitStudentSong({
   }
 
   // MODO GOOGLE DRIVE + PLANILHA + BACKUP AUTOMÁTICO
-  // Executa hash SHA-256 (se ainda não pré-calculado) e codificação Base64 em paralelo!
   onProgress?.(18, 'Preparando e validando assinatura do arquivo...', 'preparing');
   const [sha256, fileBase64] = await Promise.all([
     precomputedSha256 ? Promise.resolve(precomputedSha256) : computeFileSha256(file),
@@ -416,7 +520,7 @@ export async function submitStudentSong({
 }
 
 /* ============================
- * AUTENTICAÇÃO DO ADMIN (1 ÚNICA REQUISIÇÃO!)
+ * AUTENTICAÇÃO DO ADMIN
  * ============================ */
 export async function restoreAdminSessionAndList() {
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
@@ -428,19 +532,21 @@ export async function restoreAdminSessionAndList() {
   }
 
   try {
-    // Valida sessão e já carrega a lista em 1 única viagem ao servidor (2x mais rápido!)
     const data = await callAppsScript({ action: 'list', token });
-    const status = {
-      submissionsOpen: data.submissionsOpen !== false,
-      closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
-    };
-    saveCachedFormStatus(status);
+    const settings = normalizeSettingsPayload(
+      data.settings || {
+        submissionsOpen: data.submissionsOpen,
+        effectiveOpen: data.effectiveOpen,
+        closedMessage: data.closedMessage
+      }
+    );
+    saveCachedPublicSettings(settings);
     return {
       token,
       submissions: data.submissions || [],
       driveFolderUrl: data.driveFolderUrl || '',
       sheetUrl: data.sheetUrl || '',
-      ...status
+      settings
     };
   } catch {
     sessionStorage.removeItem(SESSION_TOKEN_KEY);
@@ -462,19 +568,21 @@ export async function signInAdmin(password) {
   const data = await callAppsScript({ action: 'login', password, includeList: true });
   sessionStorage.setItem(SESSION_TOKEN_KEY, data.token);
 
-  // Compatível tanto com Code.gs otimizado (retorna submissions direto) quanto com versão anterior
   if (Array.isArray(data.submissions)) {
-    const status = {
-      submissionsOpen: data.submissionsOpen !== false,
-      closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
-    };
-    saveCachedFormStatus(status);
+    const settings = normalizeSettingsPayload(
+      data.settings || {
+        submissionsOpen: data.submissionsOpen,
+        effectiveOpen: data.effectiveOpen,
+        closedMessage: data.closedMessage
+      }
+    );
+    saveCachedPublicSettings(settings);
     return {
       token: data.token,
       submissions: data.submissions,
       driveFolderUrl: data.driveFolderUrl || '',
       sheetUrl: data.sheetUrl || '',
-      ...status
+      settings
     };
   }
 
@@ -505,28 +613,30 @@ export async function signOutAdmin() {
 export async function listSubmissions() {
   if (getServiceMode() === 'demo') {
     const records = await demoGetAllRecords();
-    const status = readDemoStatus();
+    const settings = readDemoSettings();
     return {
       submissions: records.map(({ blob, ...meta }) => meta),
       driveFolderUrl: '',
       sheetUrl: '',
-      submissionsOpen: status.submissionsOpen,
-      closedMessage: status.closedMessage
+      settings
     };
   }
 
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
   const data = await callAppsScript({ action: 'list', token });
-  const status = {
-    submissionsOpen: data.submissionsOpen !== false,
-    closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
-  };
-  saveCachedFormStatus(status);
+  const settings = normalizeSettingsPayload(
+    data.settings || {
+      submissionsOpen: data.submissionsOpen,
+      effectiveOpen: data.effectiveOpen,
+      closedMessage: data.closedMessage
+    }
+  );
+  saveCachedPublicSettings(settings);
   return {
     submissions: data.submissions || [],
     driveFolderUrl: data.driveFolderUrl || '',
     sheetUrl: data.sheetUrl || '',
-    ...status
+    settings
   };
 }
 

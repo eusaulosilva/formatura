@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarClock,
   Check,
   CheckCircle2,
   Clock,
@@ -9,15 +10,20 @@ import {
   FileSpreadsheet,
   Folder,
   FolderArchive,
+  Image as ImageIcon,
   Lock,
   LogOut,
+  Mail,
   PauseCircle,
   Pencil,
   Play,
   PlayCircle,
+  Plus,
   Printer,
+  Radio,
   RefreshCw,
   Scissors,
+  Settings,
   ShieldCheck,
   Trash2,
   X
@@ -29,6 +35,7 @@ import {
   getServiceMode,
   listSubmissions,
   restoreAdminSessionAndList,
+  saveAdminSettings,
   setSubmissionsStatus,
   signInAdmin,
   signOutAdmin,
@@ -37,17 +44,30 @@ import {
 } from '../services/musicService.js';
 import {
   buildWhatsAppLink,
+  compressLogoImageToDataUrl,
   escapeHtml,
   formatBytes,
+  formatDateBR,
   formatDatePartsBR,
   generateSubmissionsCsv,
   getFileExtension,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
   parseStartTimeInput,
+  sanitizeFolderName,
   slugify,
   stripFileExtension
 } from '../utils/audioUtils.js';
+
+const LiveDjMode = lazy(() => import('./LiveDjMode.jsx'));
+
+function toDateTimeLocalValue(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 function getInitials(name) {
   const parts = String(name || '')
@@ -82,13 +102,40 @@ export default function AdminPanel({ onBackToForm }) {
   const [submissions, setSubmissions] = useState([]);
   const [driveFolderUrl, setDriveFolderUrl] = useState('');
   const [sheetUrl, setSheetUrl] = useState('');
-  const [submissionsOpen, setSubmissionsOpen] = useState(true);
-  const [closedMessage, setClosedMessage] = useState(
-    'O prazo para envio das músicas foi encerrado pela comissão de formatura.'
-  );
+  const [siteSettings, setSiteSettings] = useState({
+    eventName: APP_CONFIG.eventName,
+    eventSubtitle: APP_CONFIG.eventSubtitle,
+    logoUrl: '',
+    locations: APP_CONFIG.locations,
+    submissionsOpen: true,
+    effectiveOpen: true,
+    deadlineAt: '',
+    closedMessage: 'O prazo para envio das músicas foi encerrado pela comissão de formatura.',
+    notifyEmail: '',
+    notifyOnUpload: false
+  });
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [draftClosedMessage, setDraftClosedMessage] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
+
+  // Modo Mesa de Som / DJ e Modal de Configurações
+  const [djModeOpen, setDjModeOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsDraft, setSettingsDraft] = useState(null);
+  const [newLocationInput, setNewLocationInput] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const submissionsOpen = siteSettings.submissionsOpen;
+  const effectiveOpen = siteSettings.effectiveOpen;
+  const closedMessage = siteSettings.closedMessage;
+
+  function applySettings(next) {
+    if (!next) return;
+    setSiteSettings((prev) => ({ ...prev, ...next }));
+    if (next.eventName) {
+      document.title = `Painel Admin — ${next.eventName}`;
+    }
+  }
 
   const [loadingList, setLoadingList] = useState(false);
   const [alertState, setAlertState] = useState(null); // { type: 'error' | 'success', text: string }
@@ -121,12 +168,7 @@ export default function AdminPanel({ onBackToForm }) {
           setSubmissions(session.submissions || []);
           setDriveFolderUrl(session.driveFolderUrl || '');
           setSheetUrl(session.sheetUrl || '');
-          if (typeof session.submissionsOpen === 'boolean') {
-            setSubmissionsOpen(session.submissionsOpen);
-          }
-          if (session.closedMessage) {
-            setClosedMessage(session.closedMessage);
-          }
+          if (session.settings) applySettings(session.settings);
         }
       } finally {
         if (active) setCheckingSession(false);
@@ -152,12 +194,7 @@ export default function AdminPanel({ onBackToForm }) {
       setSubmissions(data.submissions || []);
       if (data.driveFolderUrl) setDriveFolderUrl(data.driveFolderUrl);
       if (data.sheetUrl) setSheetUrl(data.sheetUrl);
-      if (typeof data.submissionsOpen === 'boolean') {
-        setSubmissionsOpen(data.submissionsOpen);
-      }
-      if (data.closedMessage) {
-        setClosedMessage(data.closedMessage);
-      }
+      if (data.settings) applySettings(data.settings);
     } catch (err) {
       setAlertState({ type: 'error', text: err?.message || 'Erro ao carregar envios.' });
     } finally {
@@ -174,8 +211,7 @@ export default function AdminPanel({ onBackToForm }) {
         submissionsOpen: false,
         closedMessage: draftClosedMessage
       });
-      setSubmissionsOpen(updated.submissionsOpen);
-      setClosedMessage(updated.closedMessage);
+      applySettings(updated);
       setCloseModalOpen(false);
       setAlertState({
         type: 'success',
@@ -196,8 +232,7 @@ export default function AdminPanel({ onBackToForm }) {
         submissionsOpen: true,
         closedMessage
       });
-      setSubmissionsOpen(updated.submissionsOpen);
-      setClosedMessage(updated.closedMessage);
+      applySettings(updated);
       setAlertState({
         type: 'success',
         text: 'Formulário reaberto! Os formandos já podem enviar músicas novamente.'
@@ -206,6 +241,86 @@ export default function AdminPanel({ onBackToForm }) {
       setAlertState({ type: 'error', text: err?.message || 'Erro ao reabrir envios.' });
     } finally {
       setSavingStatus(false);
+    }
+  }
+
+  function openSettingsModal() {
+    setSettingsDraft({
+      eventName: siteSettings.eventName,
+      eventSubtitle: siteSettings.eventSubtitle,
+      logoUrl: siteSettings.logoUrl || '',
+      locations: [...(siteSettings.locations || APP_CONFIG.locations)],
+      deadlineLocal: toDateTimeLocalValue(siteSettings.deadlineAt),
+      notifyEmail: siteSettings.notifyEmail || '',
+      notifyOnUpload: Boolean(siteSettings.notifyOnUpload)
+    });
+    setNewLocationInput('');
+    setSettingsModalOpen(true);
+  }
+
+  async function handleLogoFileChange(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressLogoImageToDataUrl(file);
+      setSettingsDraft((prev) => ({ ...prev, logoUrl: dataUrl }));
+    } catch (err) {
+      setAlertState({ type: 'error', text: err?.message || 'Erro ao carregar logo.' });
+    }
+  }
+
+  function handleAddDraftLocation() {
+    const clean = sanitizeFolderName(newLocationInput);
+    if (!clean || !settingsDraft) return;
+    if (settingsDraft.locations.some((l) => l.toLowerCase() === clean.toLowerCase())) {
+      setNewLocationInput('');
+      return;
+    }
+    setSettingsDraft((prev) => ({ ...prev, locations: [...prev.locations, clean] }));
+    setNewLocationInput('');
+  }
+
+  function handleRemoveDraftLocation(locToRemove) {
+    if (!settingsDraft || settingsDraft.locations.length <= 1) return;
+    setSettingsDraft((prev) => ({
+      ...prev,
+      locations: prev.locations.filter((l) => l !== locToRemove)
+    }));
+  }
+
+  async function handleSaveSettings(event) {
+    event.preventDefault();
+    if (!settingsDraft) return;
+    if (settingsDraft.locations.length === 0) {
+      setAlertState({ type: 'error', text: 'Mantenha pelo menos 1 local / pasta configurado.' });
+      return;
+    }
+
+    setSavingSettings(true);
+    setAlertState(null);
+    try {
+      const deadlineAt = settingsDraft.deadlineLocal
+        ? new Date(settingsDraft.deadlineLocal).toISOString()
+        : '';
+      const updated = await saveAdminSettings({
+        eventName: settingsDraft.eventName,
+        eventSubtitle: settingsDraft.eventSubtitle,
+        logoUrl: settingsDraft.logoUrl,
+        locations: settingsDraft.locations,
+        deadlineAt,
+        notifyEmail: settingsDraft.notifyEmail,
+        notifyOnUpload: settingsDraft.notifyOnUpload
+      });
+      applySettings(updated);
+      setSettingsModalOpen(false);
+      setAlertState({
+        type: 'success',
+        text: 'Configurações salvas! O formulário público já reflete as alterações.'
+      });
+    } catch (err) {
+      setAlertState({ type: 'error', text: err?.message || 'Erro ao salvar configurações.' });
+    } finally {
+      setSavingSettings(false);
     }
   }
 
@@ -220,12 +335,7 @@ export default function AdminPanel({ onBackToForm }) {
       setSubmissions(session.submissions || []);
       setDriveFolderUrl(session.driveFolderUrl || '');
       setSheetUrl(session.sheetUrl || '');
-      if (typeof session.submissionsOpen === 'boolean') {
-        setSubmissionsOpen(session.submissionsOpen);
-      }
-      if (session.closedMessage) {
-        setClosedMessage(session.closedMessage);
-      }
+      if (session.settings) applySettings(session.settings);
     } catch (err) {
       setLoginError(err?.message || 'Erro ao fazer login.');
     } finally {
@@ -250,17 +360,19 @@ export default function AdminPanel({ onBackToForm }) {
     setActiveAudio(null);
   }
 
-  // Lista unificada de locais (os configurados + quaisquer outros presentes na planilha)
+  // Lista unificada de locais (os configurados no Painel + quaisquer outros presentes na planilha)
   const allLocations = useMemo(() => {
     const map = new Map();
-    APP_CONFIG.locations.forEach((loc) => map.set(loc.toLowerCase(), loc));
+    (siteSettings.locations || APP_CONFIG.locations).forEach((loc) =>
+      map.set(loc.toLowerCase(), loc)
+    );
     submissions.forEach((item) => {
       if (item.location && !map.has(item.location.toLowerCase())) {
         map.set(item.location.toLowerCase(), item.location);
       }
     });
     return Array.from(map.values());
-  }, [submissions]);
+  }, [siteSettings.locations, submissions]);
 
   const countsByLocation = useMemo(() => {
     const counts = {};
@@ -678,6 +790,29 @@ export default function AdminPanel({ onBackToForm }) {
     );
   }
 
+  if (djModeOpen) {
+    return (
+      <Suspense
+        fallback={
+          <div className="login-wrapper">
+            <div className="card login-card" style={{ textAlign: 'center' }}>
+              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                Abrindo Modo Mesa de Som...
+              </p>
+            </div>
+          </div>
+        }
+      >
+        <LiveDjMode
+          submissions={submissions}
+          allLocations={allLocations}
+          initialLocation={selectedLocation}
+          onClose={() => setDjModeOpen(false)}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <>
       {mode === 'demo' && (
@@ -690,15 +825,42 @@ export default function AdminPanel({ onBackToForm }) {
       <main className="admin-shell">
         <header className="admin-topbar">
           <div className="admin-brand">
-            <h1>{APP_CONFIG.eventName} — Painel Admin</h1>
+            <h1>{siteSettings.eventName} — Painel Admin</h1>
             <div className="admin-brand-sub">
               <span className={`status-pill ${mode}`}>
                 {mode === 'google' ? 'Google Drive + Planilha Conectados' : 'Modo Demonstração Local'}
               </span>
+              {siteSettings.notifyOnUpload && siteSettings.notifyEmail && (
+                <span className="inline-meta-chip">
+                  <Mail size={11} />
+                  Avisos: {siteSettings.notifyEmail}
+                </span>
+              )}
             </div>
           </div>
 
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={submissions.length === 0}
+              onClick={() => {
+                closePlayer();
+                setDjModeOpen(true);
+              }}
+              title="Abrir modo operação ao vivo com pré-carregamento e Fade Out suave"
+            >
+              <Radio size={15} />
+              <span>Mesa de Som (Ao Vivo)</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={openSettingsModal}
+            >
+              <Settings size={15} />
+              <span>Configurações</span>
+            </button>
             {driveFolderUrl && (
               <a
                 href={driveFolderUrl}
@@ -707,8 +869,8 @@ export default function AdminPanel({ onBackToForm }) {
                 className="btn btn-secondary btn-sm"
               >
                 <Folder size={15} />
-                <span>Abrir Drive</span>
-                <ExternalLink size={13} />
+                <span>Drive</span>
+                <ExternalLink size={12} />
               </a>
             )}
             {sheetUrl && (
@@ -719,8 +881,8 @@ export default function AdminPanel({ onBackToForm }) {
                 className="btn btn-secondary btn-sm"
               >
                 <FileSpreadsheet size={15} />
-                <span>Abrir Planilha</span>
-                <ExternalLink size={13} />
+                <span>Planilha</span>
+                <ExternalLink size={12} />
               </a>
             )}
             <button
@@ -728,7 +890,7 @@ export default function AdminPanel({ onBackToForm }) {
               className="btn btn-secondary btn-sm"
               onClick={onBackToForm}
             >
-              Ver Formulário
+              Formulário
             </button>
             <button
               type="button"
@@ -761,24 +923,36 @@ export default function AdminPanel({ onBackToForm }) {
         )}
 
         {/* Controle de abertura / encerramento do prazo */}
-        <section className={`submission-status-bar ${submissionsOpen ? 'open' : 'closed'}`}>
+        <section className={`submission-status-bar ${effectiveOpen ? 'open' : 'closed'}`}>
           <div className="submission-status-info">
-            <span className={`status-dot ${submissionsOpen ? 'open' : 'closed'}`} />
+            <span className={`status-dot ${effectiveOpen ? 'open' : 'closed'}`} />
             <div>
               <div className="submission-status-title">
-                {submissionsOpen
+                {effectiveOpen
                   ? 'Formulário aberto — recebendo músicas'
-                  : 'Prazo de envio encerrado — formulário pausado'}
+                  : !submissionsOpen
+                    ? 'Prazo de envio encerrado manualmente — formulário pausado'
+                    : 'Prazo automático atingido — formulário encerrado'}
               </div>
               <div className="submission-status-sub">
-                {submissionsOpen
-                  ? 'Qualquer formando com o link pode enviar sua música.'
+                {effectiveOpen
+                  ? siteSettings.deadlineAt
+                    ? `Encerramento automático agendado para ${formatDateBR(siteSettings.deadlineAt)}.`
+                    : 'Qualquer formando com o link pode enviar sua música (sem data limite definida).'
                   : `Mensagem exibida aos alunos: "${closedMessage}"`}
               </div>
             </div>
           </div>
 
           <div className="submission-status-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={openSettingsModal}
+            >
+              <CalendarClock size={14} />
+              <span>{siteSettings.deadlineAt ? 'Alterar Prazo' : 'Agendar Prazo'}</span>
+            </button>
             {submissionsOpen ? (
               <button
                 type="button"
@@ -790,7 +964,7 @@ export default function AdminPanel({ onBackToForm }) {
                 }}
               >
                 <PauseCircle size={15} />
-                <span>Encerrar Envios</span>
+                <span>Encerrar Agora</span>
               </button>
             ) : (
               <>
@@ -1179,6 +1353,211 @@ export default function AdminPanel({ onBackToForm }) {
           >
             <X size={18} />
           </button>
+        </div>
+      )}
+
+      {/* Modal de Configurações Gerais (Evento, Logo, Locais, Prazo Automático e E-mail) */}
+      {settingsModalOpen && settingsDraft && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <form className="modal-card modal-wide" onSubmit={handleSaveSettings}>
+            <h3>Configurações da Formatura</h3>
+            <p style={{ margin: '0 0 18px', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+              Personalize a identidade visual, pastas, prazo automático e avisos por e-mail sem
+              precisar mexer no código.
+            </p>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="cfgEventName">
+                <span>Nome do evento</span>
+              </label>
+              <input
+                id="cfgEventName"
+                type="text"
+                className="input-control"
+                maxLength={100}
+                value={settingsDraft.eventName}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({ ...prev, eventName: e.target.value }))
+                }
+                required
+              />
+            </div>
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="cfgEventSubtitle">
+                <span>Subtítulo do formulário</span>
+              </label>
+              <input
+                id="cfgEventSubtitle"
+                type="text"
+                className="input-control"
+                maxLength={220}
+                value={settingsDraft.eventSubtitle}
+                onChange={(e) =>
+                  setSettingsDraft((prev) => ({ ...prev, eventSubtitle: e.target.value }))
+                }
+              />
+            </div>
+
+            {/* Logo / Brasão */}
+            <div className="field-group">
+              <label className="field-label">
+                <span>Logo / Brasão da turma ou escola</span>
+                <span className="field-hint">Opcional</span>
+              </label>
+              <div className="logo-editor-row">
+                {settingsDraft.logoUrl ? (
+                  <img
+                    src={settingsDraft.logoUrl}
+                    alt="Prévia da logo"
+                    className="logo-editor-preview"
+                  />
+                ) : (
+                  <div className="logo-editor-placeholder">
+                    <ImageIcon size={20} />
+                  </div>
+                )}
+                <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+                    <span>Enviar imagem</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      style={{ display: 'none' }}
+                      onChange={handleLogoFileChange}
+                    />
+                  </label>
+                  {settingsDraft.logoUrl && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => setSettingsDraft((prev) => ({ ...prev, logoUrl: '' }))}
+                    >
+                      Remover logo
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Locais / Pastas dinâmicos */}
+            <div className="field-group">
+              <label className="field-label">
+                <span>Locais / Pastas no Google Drive</span>
+                <span className="field-hint">{settingsDraft.locations.length} local(is)</span>
+              </label>
+              <div className="location-chips-edit">
+                {settingsDraft.locations.map((loc) => (
+                  <span key={loc} className="location-chip-item">
+                    <Folder size={13} />
+                    <span>{loc}</span>
+                    {settingsDraft.locations.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Remover ${loc}`}
+                        onClick={() => handleRemoveDraftLocation(loc)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+              <div className="start-time-row" style={{ marginTop: 8 }}>
+                <input
+                  type="text"
+                  className="input-control"
+                  placeholder="Adicionar novo local (ex.: Buritirama)"
+                  maxLength={60}
+                  value={newLocationInput}
+                  onChange={(e) => setNewLocationInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddDraftLocation();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleAddDraftLocation}
+                >
+                  <Plus size={14} />
+                  <span>Adicionar</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Prazo automático */}
+            <div className="field-group">
+              <label className="field-label" htmlFor="cfgDeadline">
+                <span>Prazo automático de encerramento</span>
+                <span className="field-hint">Exibe contagem regressiva no formulário</span>
+              </label>
+              <div className="start-time-row">
+                <input
+                  id="cfgDeadline"
+                  type="datetime-local"
+                  className="input-control"
+                  value={settingsDraft.deadlineLocal}
+                  onChange={(e) =>
+                    setSettingsDraft((prev) => ({ ...prev, deadlineLocal: e.target.value }))
+                  }
+                />
+                {settingsDraft.deadlineLocal && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setSettingsDraft((prev) => ({ ...prev, deadlineLocal: '' }))}
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Notificações por e-mail */}
+            <div className="field-group" style={{ marginBottom: 0 }}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={settingsDraft.notifyOnUpload}
+                  onChange={(e) =>
+                    setSettingsDraft((prev) => ({ ...prev, notifyOnUpload: e.target.checked }))
+                  }
+                />
+                <span>Receber aviso por e-mail quando um formando enviar música</span>
+              </label>
+              {settingsDraft.notifyOnUpload && (
+                <input
+                  type="email"
+                  className="input-control"
+                  style={{ marginTop: 8 }}
+                  placeholder="seu-email@gmail.com"
+                  value={settingsDraft.notifyEmail}
+                  onChange={(e) =>
+                    setSettingsDraft((prev) => ({ ...prev, notifyEmail: e.target.value }))
+                  }
+                  required
+                />
+              )}
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setSettingsModalOpen(false)}
+                disabled={savingSettings}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={savingSettings}>
+                {savingSettings ? 'Salvando...' : 'Salvar Configurações'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
