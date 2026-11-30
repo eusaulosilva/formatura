@@ -32,7 +32,9 @@ import { APP_CONFIG } from '../config.js';
 import {
   deleteSubmission,
   downloadSubmissionBlob,
+  getEffectiveDeadlineForLocation,
   getServiceMode,
+  isLocationOpenAt,
   listSubmissions,
   restoreAdminSessionAndList,
   saveAdminSettings,
@@ -110,6 +112,7 @@ export default function AdminPanel({ onBackToForm }) {
     submissionsOpen: true,
     effectiveOpen: true,
     deadlineAt: '',
+    locationDeadlines: {},
     closedMessage: 'O prazo para envio das músicas foi encerrado pela comissão de formatura.',
     notifyEmail: '',
     notifyOnUpload: false
@@ -245,12 +248,19 @@ export default function AdminPanel({ onBackToForm }) {
   }
 
   function openSettingsModal() {
+    const locs = [...(siteSettings.locations || APP_CONFIG.locations)];
+    const localDeadlinesMap = {};
+    locs.forEach((loc) => {
+      const existingIso = getEffectiveDeadlineForLocation(siteSettings, loc);
+      localDeadlinesMap[loc] = toDateTimeLocalValue(existingIso);
+    });
+
     setSettingsDraft({
       eventName: siteSettings.eventName,
       eventSubtitle: siteSettings.eventSubtitle,
       logoUrl: siteSettings.logoUrl || '',
-      locations: [...(siteSettings.locations || APP_CONFIG.locations)],
-      deadlineLocal: toDateTimeLocalValue(siteSettings.deadlineAt),
+      locations: locs,
+      locationDeadlinesLocal: localDeadlinesMap,
       notifyEmail: siteSettings.notifyEmail || '',
       notifyOnUpload: Boolean(siteSettings.notifyOnUpload)
     });
@@ -276,16 +286,25 @@ export default function AdminPanel({ onBackToForm }) {
       setNewLocationInput('');
       return;
     }
-    setSettingsDraft((prev) => ({ ...prev, locations: [...prev.locations, clean] }));
+    setSettingsDraft((prev) => ({
+      ...prev,
+      locations: [...prev.locations, clean],
+      locationDeadlinesLocal: { ...prev.locationDeadlinesLocal, [clean]: '' }
+    }));
     setNewLocationInput('');
   }
 
   function handleRemoveDraftLocation(locToRemove) {
     if (!settingsDraft || settingsDraft.locations.length <= 1) return;
-    setSettingsDraft((prev) => ({
-      ...prev,
-      locations: prev.locations.filter((l) => l !== locToRemove)
-    }));
+    setSettingsDraft((prev) => {
+      const nextDeadlines = { ...prev.locationDeadlinesLocal };
+      delete nextDeadlines[locToRemove];
+      return {
+        ...prev,
+        locations: prev.locations.filter((l) => l !== locToRemove),
+        locationDeadlinesLocal: nextDeadlines
+      };
+    });
   }
 
   async function handleSaveSettings(event) {
@@ -299,15 +318,21 @@ export default function AdminPanel({ onBackToForm }) {
     setSavingSettings(true);
     setAlertState(null);
     try {
-      const deadlineAt = settingsDraft.deadlineLocal
-        ? new Date(settingsDraft.deadlineLocal).toISOString()
-        : '';
+      const locationDeadlines = {};
+      settingsDraft.locations.forEach((loc) => {
+        const rawLocal = settingsDraft.locationDeadlinesLocal?.[loc] || '';
+        if (rawLocal) {
+          locationDeadlines[loc] = new Date(rawLocal).toISOString();
+        }
+      });
+
       const updated = await saveAdminSettings({
         eventName: settingsDraft.eventName,
         eventSubtitle: settingsDraft.eventSubtitle,
         logoUrl: settingsDraft.logoUrl,
         locations: settingsDraft.locations,
-        deadlineAt,
+        deadlineAt: '',
+        locationDeadlines,
         notifyEmail: settingsDraft.notifyEmail,
         notifyOnUpload: settingsDraft.notifyOnUpload
       });
@@ -315,7 +340,7 @@ export default function AdminPanel({ onBackToForm }) {
       setSettingsModalOpen(false);
       setAlertState({
         type: 'success',
-        text: 'Configurações salvas! O formulário público já reflete as alterações.'
+        text: 'Configurações e prazos por local salvos com sucesso!'
       });
     } catch (err) {
       setAlertState({ type: 'error', text: err?.message || 'Erro ao salvar configurações.' });
@@ -935,11 +960,26 @@ export default function AdminPanel({ onBackToForm }) {
                     : 'Prazo automático atingido — formulário encerrado'}
               </div>
               <div className="submission-status-sub">
-                {effectiveOpen
-                  ? siteSettings.deadlineAt
-                    ? `Encerramento automático agendado para ${formatDateBR(siteSettings.deadlineAt)}.`
-                    : 'Qualquer formando com o link pode enviar sua música (sem data limite definida).'
-                  : `Mensagem exibida aos alunos: "${closedMessage}"`}
+                {effectiveOpen ? (
+                  <div className="status-deadlines-inline">
+                    {(siteSettings.locations || APP_CONFIG.locations).map((loc) => {
+                      const dl = getEffectiveDeadlineForLocation(siteSettings, loc);
+                      const open = isLocationOpenAt(siteSettings, loc);
+                      return (
+                        <span key={loc} className={`loc-deadline-tag ${open ? 'open' : 'closed'}`}>
+                          <strong>{loc}:</strong>{' '}
+                          {!open
+                            ? 'Prazo encerrado'
+                            : dl
+                              ? `até ${formatDateBR(dl)}`
+                              : 'Sem prazo limite'}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  `Mensagem exibida aos alunos: "${closedMessage}"`
+                )}
               </div>
             </div>
           </div>
@@ -1489,31 +1529,54 @@ export default function AdminPanel({ onBackToForm }) {
               </div>
             </div>
 
-            {/* Prazo automático */}
+            {/* Prazos individuais por Local / Pasta */}
             <div className="field-group">
-              <label className="field-label" htmlFor="cfgDeadline">
-                <span>Prazo automático de encerramento</span>
-                <span className="field-hint">Exibe contagem regressiva no formulário</span>
+              <label className="field-label">
+                <span>Prazos automáticos por Local</span>
+                <span className="field-hint">Cada local fecha na sua própria data</span>
               </label>
-              <div className="start-time-row">
-                <input
-                  id="cfgDeadline"
-                  type="datetime-local"
-                  className="input-control"
-                  value={settingsDraft.deadlineLocal}
-                  onChange={(e) =>
-                    setSettingsDraft((prev) => ({ ...prev, deadlineLocal: e.target.value }))
-                  }
-                />
-                {settingsDraft.deadlineLocal && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setSettingsDraft((prev) => ({ ...prev, deadlineLocal: '' }))}
-                  >
-                    Limpar
-                  </button>
-                )}
+              <div className="per-location-deadlines">
+                {settingsDraft.locations.map((loc) => (
+                  <div key={loc} className="per-location-deadline-row">
+                    <span className="per-location-name">
+                      <Folder size={13} />
+                      <span>{loc}</span>
+                    </span>
+                    <input
+                      type="datetime-local"
+                      className="input-control"
+                      aria-label={`Prazo de ${loc}`}
+                      value={settingsDraft.locationDeadlinesLocal?.[loc] || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSettingsDraft((prev) => ({
+                          ...prev,
+                          locationDeadlinesLocal: {
+                            ...prev.locationDeadlinesLocal,
+                            [loc]: val
+                          }
+                        }));
+                      }}
+                    />
+                    {settingsDraft.locationDeadlinesLocal?.[loc] && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          setSettingsDraft((prev) => ({
+                            ...prev,
+                            locationDeadlinesLocal: {
+                              ...prev.locationDeadlinesLocal,
+                              [loc]: ''
+                            }
+                          }))
+                        }
+                      >
+                        Limpar
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
 

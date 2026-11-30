@@ -76,27 +76,51 @@ function clearAudioBlobCache() {
   audioBlobCacheBytes = 0;
 }
 
+export function getEffectiveDeadlineForLocation(settings, locationName) {
+  const map = settings?.locationDeadlines || {};
+  const target = String(locationName || '').trim().toLowerCase();
+  if (target) {
+    for (const [k, v] of Object.entries(map)) {
+      if (k.toLowerCase() === target && v) return v;
+    }
+  }
+  return settings?.deadlineAt || '';
+}
+
+export function isLocationOpenAt(settings, locationName, nowMs = Date.now()) {
+  if (!settings || settings.submissionsOpen === false) return false;
+  const deadline = getEffectiveDeadlineForLocation(settings, locationName);
+  if (!deadline) return true;
+  const ms = new Date(deadline).getTime();
+  return Number.isNaN(ms) || nowMs <= ms;
+}
+
 function normalizeSettingsPayload(raw = {}) {
   const submissionsOpen = raw.manualOpen !== undefined
     ? raw.manualOpen !== false
     : raw.submissionsOpen !== false;
   const deadlineAt = String(raw.deadlineAt || '').trim();
-  let deadlineExpired = false;
-  if (deadlineAt) {
-    const ms = new Date(deadlineAt).getTime();
-    if (!Number.isNaN(ms) && Date.now() > ms) {
-      deadlineExpired = true;
-    }
-  }
-  const effectiveOpen =
-    raw.effectiveOpen !== undefined
-      ? Boolean(raw.effectiveOpen) && !deadlineExpired
-      : submissionsOpen && !deadlineExpired;
+  const locationDeadlines =
+    raw.locationDeadlines && typeof raw.locationDeadlines === 'object'
+      ? raw.locationDeadlines
+      : {};
 
   const locations =
     Array.isArray(raw.locations) && raw.locations.length > 0
       ? raw.locations
       : APP_CONFIG.locations;
+
+  const base = { submissionsOpen, deadlineAt, locationDeadlines };
+  const anyLocationOpen =
+    submissionsOpen &&
+    (locations.length === 0
+      ? isLocationOpenAt(base, '')
+      : locations.some((loc) => isLocationOpenAt(base, loc)));
+
+  const effectiveOpen =
+    raw.effectiveOpen !== undefined
+      ? Boolean(raw.effectiveOpen) && anyLocationOpen
+      : anyLocationOpen;
 
   return {
     eventName: String(raw.eventName || '').trim() || APP_CONFIG.eventName,
@@ -105,6 +129,7 @@ function normalizeSettingsPayload(raw = {}) {
     locations,
     submissionsOpen,
     deadlineAt,
+    locationDeadlines,
     effectiveOpen,
     closedMessage: String(raw.closedMessage || '').trim() || DEFAULT_CLOSED_MESSAGE,
     notifyEmail: String(raw.notifyEmail || '').trim(),
@@ -169,6 +194,7 @@ export async function getFormStatus() {
     manualOpen: data.manualOpen !== undefined ? data.manualOpen : data.submissionsOpen,
     effectiveOpen: data.submissionsOpen,
     deadlineAt: data.deadlineAt,
+    locationDeadlines: data.locationDeadlines,
     closedMessage: data.closedMessage
   });
   saveCachedPublicSettings(settings);
@@ -217,6 +243,7 @@ export async function saveAdminSettings(nextSettings) {
     logoUrl: nextSettings.logoUrl,
     locations: nextSettings.locations,
     deadlineAt: nextSettings.deadlineAt,
+    locationDeadlines: nextSettings.locationDeadlines || {},
     notifyEmail: nextSettings.notifyEmail,
     notifyOnUpload: Boolean(nextSettings.notifyOnUpload)
   });
@@ -426,8 +453,13 @@ export async function submitStudentSong({
 
   if (getServiceMode() === 'demo') {
     const demoSettings = readDemoSettings();
-    if (!demoSettings.effectiveOpen) {
+    if (!demoSettings.submissionsOpen) {
       throw new Error(`Prazo de envio encerrado. ${demoSettings.closedMessage}`);
+    }
+    if (!isLocationOpenAt(demoSettings, cleanLocation)) {
+      throw new Error(
+        `O prazo para envio das músicas de ${cleanLocation} foi encerrado. ${demoSettings.closedMessage}`
+      );
     }
 
     onProgress?.(20, 'Calculando assinatura de integridade (SHA-256)...', 'preparing');

@@ -22,8 +22,10 @@ import { APP_CONFIG } from '../config.js';
 import {
   checkProtocolStatus,
   getCachedFormStatus,
+  getEffectiveDeadlineForLocation,
   getFormStatus,
   getServiceMode,
+  isLocationOpenAt,
   submitStudentSong
 } from '../services/musicService.js';
 import {
@@ -55,6 +57,7 @@ export default function StudentForm({ onOpenAdmin }) {
     submissionsOpen: initialSettings ? initialSettings.submissionsOpen !== false : true,
     effectiveOpen: initialSettings ? initialSettings.effectiveOpen !== false : true,
     deadlineAt: initialSettings?.deadlineAt || '',
+    locationDeadlines: initialSettings?.locationDeadlines || {},
     closedMessage:
       initialSettings?.closedMessage ||
       'O prazo para envio das músicas foi encerrado pela comissão de formatura.'
@@ -116,12 +119,16 @@ export default function StudentForm({ onOpenAdmin }) {
     };
   }, []);
 
-  // Relógio da contagem regressiva quando houver prazo automático configurado
+  // Relógio da contagem regressiva quando houver prazo geral ou por local configurado
+  const hasAnyDeadline =
+    Boolean(siteSettings.deadlineAt) ||
+    Object.values(siteSettings.locationDeadlines || {}).some(Boolean);
+
   useEffect(() => {
-    if (!siteSettings.deadlineAt) return undefined;
+    if (!hasAnyDeadline) return undefined;
     const interval = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(interval);
-  }, [siteSettings.deadlineAt]);
+  }, [hasAnyDeadline]);
 
   useEffect(() => {
     return () => {
@@ -129,8 +136,24 @@ export default function StudentForm({ onOpenAdmin }) {
     };
   }, [previewUrl]);
 
-  const countdown = formatCountdownBR(siteSettings.deadlineAt, nowMs);
-  const isOpenNow = siteSettings.submissionsOpen && (!countdown || !countdown.expired);
+  const openLocations = siteSettings.locations.filter((loc) =>
+    isLocationOpenAt(siteSettings, loc, nowMs)
+  );
+  const isOpenNow = siteSettings.submissionsOpen && openLocations.length > 0;
+
+  // Se o local selecionado vencer enquanto o aluno está na tela, limpa seleção
+  useEffect(() => {
+    if (location && !isLocationOpenAt(siteSettings, location, nowMs)) {
+      setLocation('');
+    }
+  }, [location, siteSettings, nowMs]);
+
+  const selectedLocDeadline = location
+    ? getEffectiveDeadlineForLocation(siteSettings, location)
+    : '';
+  const selectedCountdown = selectedLocDeadline
+    ? formatCountdownBR(selectedLocDeadline, nowMs)
+    : null;
 
   const formatsLabel = APP_CONFIG.allowedExtensions
     .map((e) => e.replace('.', '').toUpperCase())
@@ -245,6 +268,11 @@ export default function StudentForm({ onOpenAdmin }) {
       return;
     }
 
+    if (!isLocationOpenAt(siteSettings, location, Date.now())) {
+      setErrorMsg(`O prazo para envio das músicas de ${location} foi encerrado.`);
+      return;
+    }
+
     if (studentName.trim().length < 3) {
       setErrorMsg('Digite o nome completo do formando (mínimo 3 caracteres).');
       return;
@@ -346,13 +374,38 @@ export default function StudentForm({ onOpenAdmin }) {
             <h1 className="hero-title">{siteSettings.eventName}</h1>
             <p className="hero-subtitle">{siteSettings.eventSubtitle}</p>
 
-            {isOpenNow && countdown && !countdown.expired && (
+            {isOpenNow && selectedCountdown && !selectedCountdown.expired && (
               <div className="deadline-pill">
                 <CalendarClock size={14} />
                 <span>
-                  Prazo até <strong>{formatDateBR(siteSettings.deadlineAt)}</strong> • faltam{' '}
-                  <strong>{countdown.text}</strong>
+                  <strong>{location}:</strong> prazo até{' '}
+                  <strong>{formatDateBR(selectedLocDeadline)}</strong> • faltam{' '}
+                  <strong>{selectedCountdown.text}</strong>
                 </span>
+              </div>
+            )}
+
+            {isOpenNow && !location && hasAnyDeadline && (
+              <div className="deadline-pill-list">
+                {siteSettings.locations.map((loc) => {
+                  const dl = getEffectiveDeadlineForLocation(siteSettings, loc);
+                  if (!dl) return null;
+                  const cd = formatCountdownBR(dl, nowMs);
+                  return (
+                    <div
+                      key={loc}
+                      className={`deadline-pill ${cd?.expired ? 'expired' : ''}`}
+                    >
+                      <CalendarClock size={13} />
+                      <span>
+                        <strong>{loc}:</strong>{' '}
+                        {cd?.expired
+                          ? 'Prazo encerrado'
+                          : `até ${formatDateBR(dl)} (${cd.text})`}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </header>
@@ -574,20 +627,35 @@ export default function StudentForm({ onOpenAdmin }) {
                         >
                           {siteSettings.locations.map((loc) => {
                             const isActive = location === loc;
+                            const locOpen = isLocationOpenAt(siteSettings, loc, nowMs);
+                            const locDl = getEffectiveDeadlineForLocation(siteSettings, loc);
                             return (
                               <button
                                 key={loc}
                                 type="button"
                                 role="radio"
                                 aria-checked={isActive}
-                                className={`location-option ${isActive ? 'active' : ''}`}
+                                disabled={!locOpen}
+                                className={`location-option ${isActive ? 'active' : ''} ${!locOpen ? 'closed' : ''}`}
                                 onClick={() => {
+                                  if (!locOpen) return;
                                   setLocation(loc);
                                   setErrorMsg('');
                                 }}
                               >
-                                <MapPin size={17} />
-                                <span>{loc}</span>
+                                <MapPin size={17} style={{ flexShrink: 0 }} />
+                                <div className="location-option-content">
+                                  <span>{loc}</span>
+                                  {!locOpen ? (
+                                    <span className="location-option-sub closed">
+                                      Prazo encerrado
+                                    </span>
+                                  ) : locDl ? (
+                                    <span className="location-option-sub">
+                                      até {formatDateBR(locDl)}
+                                    </span>
+                                  ) : null}
+                                </div>
                               </button>
                             );
                           })}
@@ -604,11 +672,20 @@ export default function StudentForm({ onOpenAdmin }) {
                           required
                         >
                           <option value="">Selecione o local...</option>
-                          {siteSettings.locations.map((loc) => (
-                            <option key={loc} value={loc}>
-                              {loc}
-                            </option>
-                          ))}
+                          {siteSettings.locations.map((loc) => {
+                            const locOpen = isLocationOpenAt(siteSettings, loc, nowMs);
+                            const locDl = getEffectiveDeadlineForLocation(siteSettings, loc);
+                            return (
+                              <option key={loc} value={loc} disabled={!locOpen}>
+                                {loc}
+                                {!locOpen
+                                  ? ' (Prazo encerrado)'
+                                  : locDl
+                                    ? ` (até ${formatDateBR(locDl)})`
+                                    : ''}
+                              </option>
+                            );
+                          })}
                         </select>
                       )}
                     </div>

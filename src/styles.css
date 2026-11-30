@@ -250,6 +250,34 @@ a:hover {
   box-shadow: 0 0 0 3px rgba(230, 184, 92, 0.14);
 }
 
+.location-option.closed {
+  opacity: 0.55;
+  cursor: not-allowed;
+  border-color: rgba(248, 113, 113, 0.25);
+}
+
+.location-option-content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.location-option-sub {
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.location-option.active .location-option-sub {
+  color: #f3dc9e;
+}
+
+.location-option-sub.closed {
+  color: #fca5a5;
+  font-weight: 600;
+}
+
 .filename-preview {
   display: inline-flex;
   align-items: center;
@@ -1374,6 +1402,86 @@ a:hover {
 
 .deadline-pill strong {
   color: var(--gold-bright);
+}
+
+.deadline-pill.expired {
+  background: var(--danger-bg);
+  border-color: rgba(248, 113, 113, 0.32);
+  color: #fecaca;
+}
+
+.deadline-pill.expired strong {
+  color: #fca5a5;
+}
+
+.deadline-pill-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.deadline-pill-list .deadline-pill {
+  margin-top: 0;
+}
+
+.status-deadlines-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.loc-deadline-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-secondary);
+}
+
+.loc-deadline-tag.closed {
+  background: var(--danger-bg);
+  border-color: rgba(248, 113, 113, 0.3);
+  color: #fecaca;
+}
+
+.per-location-deadlines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.per-location-deadline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.per-location-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 112px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
+.per-location-deadline-row .input-control {
+  flex: 1;
+}
+
+@media (max-width: 520px) {
+  .per-location-deadline-row {
+    flex-wrap: wrap;
+  }
 }
 
 /* Abas do formulário público (Enviar | Consultar) */
