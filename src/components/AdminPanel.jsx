@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -14,7 +15,9 @@ import {
   Pencil,
   Play,
   PlayCircle,
+  Printer,
   RefreshCw,
+  Scissors,
   ShieldCheck,
   Trash2,
   X
@@ -29,15 +32,19 @@ import {
   setSubmissionsStatus,
   signInAdmin,
   signOutAdmin,
+  toggleSubmissionReviewed,
   updateSubmissionFile
 } from '../services/musicService.js';
 import {
   buildWhatsAppLink,
+  escapeHtml,
   formatBytes,
   formatDatePartsBR,
   generateSubmissionsCsv,
   getFileExtension,
   normalizeDurationDisplay,
+  normalizeStartTimeDisplay,
+  parseStartTimeInput,
   slugify,
   stripFileExtension
 } from '../utils/audioUtils.js';
@@ -87,6 +94,7 @@ export default function AdminPanel({ onBackToForm }) {
   const [alertState, setAlertState] = useState(null); // { type: 'error' | 'success', text: string }
 
   const [selectedLocation, setSelectedLocation] = useState('ALL');
+  const [reviewFilter, setReviewFilter] = useState('ALL'); // 'ALL' | 'PENDING' | 'REVIEWED'
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState('newest');
 
@@ -274,6 +282,11 @@ export default function AdminPanel({ onBackToForm }) {
     [submissions]
   );
 
+  const reviewedCount = useMemo(
+    () => submissions.filter((item) => Boolean(item.reviewed)).length,
+    [submissions]
+  );
+
   const filteredSubmissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = submissions.filter((item) => {
@@ -281,6 +294,10 @@ export default function AdminPanel({ onBackToForm }) {
         selectedLocation === 'ALL' ||
         String(item.location || '').toLowerCase() === selectedLocation.toLowerCase();
       if (!matchesLocation) return false;
+
+      if (reviewFilter === 'REVIEWED' && !item.reviewed) return false;
+      if (reviewFilter === 'PENDING' && item.reviewed) return false;
+
       if (!q) return true;
       return (
         item.student_name.toLowerCase().includes(q) ||
@@ -301,7 +318,7 @@ export default function AdminPanel({ onBackToForm }) {
       sorted.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
     return sorted;
-  }, [submissions, selectedLocation, searchQuery, sortMode]);
+  }, [submissions, selectedLocation, reviewFilter, searchQuery, sortMode]);
 
   async function handlePlay(submission) {
     setAlertState(null);
@@ -380,6 +397,114 @@ export default function AdminPanel({ onBackToForm }) {
     } finally {
       setBusyRowId(null);
     }
+  }
+
+  async function handleToggleReviewed(submission) {
+    const nextReviewed = !submission.reviewed;
+    setAlertState(null);
+    // Atualização otimista para resposta imediata na interface
+    setSubmissions((prev) =>
+      prev.map((item) => (item.id === submission.id ? { ...item, reviewed: nextReviewed } : item))
+    );
+    try {
+      const updated = await toggleSubmissionReviewed(submission, nextReviewed);
+      setSubmissions((prev) =>
+        prev.map((item) => (item.id === updated.id ? { ...item, reviewed: updated.reviewed } : item))
+      );
+    } catch (err) {
+      // Reverte se falhar
+      setSubmissions((prev) =>
+        prev.map((item) =>
+          item.id === submission.id ? { ...item, reviewed: !nextReviewed } : item
+        )
+      );
+      setAlertState({ type: 'error', text: err?.message || 'Erro ao atualizar conferência.' });
+    }
+  }
+
+  function handlePrintList() {
+    if (filteredSubmissions.length === 0) return;
+    const sortedAlpha = [...filteredSubmissions].sort((a, b) =>
+      a.student_name.localeCompare(b.student_name, 'pt-BR')
+    );
+    const scopeLabel =
+      selectedLocation === 'ALL' ? 'Todos os locais' : `Local: ${selectedLocation}`;
+    const generatedAt = new Intl.DateTimeFormat('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(new Date());
+
+    const rowsHtml = sortedAlpha
+      .map((item, idx) => {
+        const dur = normalizeDurationDisplay(item.duration_formatted);
+        const start = normalizeStartTimeDisplay(item.start_time) || 'Do início';
+        return `
+          <tr>
+            <td style="text-align:center;">${idx + 1}</td>
+            <td><strong>${escapeHtml(item.student_name)}</strong></td>
+            <td>${escapeHtml(item.location || 'Geral')}</td>
+            <td>${escapeHtml(item.download_filename)}</td>
+            <td style="text-align:center;">${escapeHtml(dur)}</td>
+            <td style="text-align:center;"><strong>${escapeHtml(start)}</strong></td>
+            <td>${escapeHtml(item.phone)}</td>
+            <td style="text-align:center;">${item.reviewed ? '✓ Sim' : '☐'}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Lista de Músicas — ${escapeHtml(APP_CONFIG.eventName)} (${escapeHtml(scopeLabel)})</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color: #111827; margin: 24px; }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    .sub { color: #4b5563; font-size: 13px; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #d1d5db; padding: 7px 9px; text-align: left; }
+    th { background: #f3f4f6; font-weight: 700; text-transform: uppercase; font-size: 11px; }
+    tr:nth-child(even) { background: #f9fafb; }
+    @media print { body { margin: 10mm; } }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(APP_CONFIG.eventName)} — Lista de Músicas (Ordem Alfabética)</h1>
+  <div class="sub">${escapeHtml(scopeLabel)} • ${sortedAlpha.length} formando(s) • Gerado em ${escapeHtml(generatedAt)}</div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36px;text-align:center;">#</th>
+        <th>Formando</th>
+        <th>Local</th>
+        <th>Arquivo</th>
+        <th style="text-align:center;">Duração</th>
+        <th style="text-align:center;">Início</th>
+        <th>Telefone</th>
+        <th style="text-align:center;">OK</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <script>window.onload = function () { window.print(); };</script>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=1024,height=760');
+    if (!win) {
+      setAlertState({
+        type: 'error',
+        text: 'Pop-up bloqueado pelo navegador. Permita pop-ups para imprimir ou salvar em PDF.'
+      });
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
   }
 
   function handleExportCsv() {
@@ -702,6 +827,12 @@ export default function AdminPanel({ onBackToForm }) {
             <div className="stat-value gold">{submissions.length}</div>
           </div>
           <div className="stat-card">
+            <div className="stat-label">Conferidas</div>
+            <div className="stat-value">
+              {reviewedCount} / {submissions.length}
+            </div>
+          </div>
+          <div className="stat-card">
             <div className="stat-label">Espaço Total</div>
             <div className="stat-value">{formatBytes(totalBytes)}</div>
           </div>
@@ -757,6 +888,16 @@ export default function AdminPanel({ onBackToForm }) {
             />
             <select
               className="input-control select-control"
+              aria-label="Filtrar por conferência"
+              value={reviewFilter}
+              onChange={(e) => setReviewFilter(e.target.value)}
+            >
+              <option value="ALL">Todas (status)</option>
+              <option value="PENDING">Pendentes</option>
+              <option value="REVIEWED">Conferidas ✓</option>
+            </select>
+            <select
+              className="input-control select-control"
               aria-label="Ordenar envios"
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value)}
@@ -769,6 +910,16 @@ export default function AdminPanel({ onBackToForm }) {
           </div>
 
           <div className="toolbar-right">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handlePrintList}
+              disabled={filteredSubmissions.length === 0}
+              title="Abrir lista em ordem alfabética pronta para imprimir ou salvar como PDF"
+            >
+              <Printer size={16} />
+              <span>Imprimir / PDF</span>
+            </button>
             <button
               type="button"
               className="btn btn-secondary"
@@ -827,6 +978,7 @@ export default function AdminPanel({ onBackToForm }) {
                   const isPlaying = activeAudio?.submission?.id === item.id;
                   const isBusy = busyRowId === item.id;
                   const duration = normalizeDurationDisplay(item.duration_formatted);
+                  const startTime = normalizeStartTimeDisplay(item.start_time);
                   const dateParts = formatDatePartsBR(item.created_at);
                   return (
                     <tr key={item.id} className={isPlaying ? 'row-playing' : ''}>
@@ -865,9 +1017,20 @@ export default function AdminPanel({ onBackToForm }) {
                       </td>
                       <td>
                         <div className="file-cell">
-                          <span className="file-badge" title={item.download_filename}>
-                            {item.download_filename}
-                          </span>
+                          <div className="file-badge-row">
+                            <span className="file-badge" title={item.download_filename}>
+                              {item.download_filename}
+                            </span>
+                            {startTime && (
+                              <span
+                                className="start-time-badge"
+                                title={`Aluno pediu para iniciar a música em ${startTime}`}
+                              >
+                                <Scissors size={11} />
+                                {startTime}
+                              </span>
+                            )}
+                          </div>
                           <div className="file-meta-line">
                             <span>{formatBytes(item.file_size)}</span>
                             {duration !== '—' && (
@@ -902,6 +1065,19 @@ export default function AdminPanel({ onBackToForm }) {
                       </td>
                       <td>
                         <div className="row-actions">
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${item.reviewed ? 'btn-reviewed' : 'btn-secondary'}`}
+                            title={
+                              item.reviewed
+                                ? 'Música conferida (clique para desmarcar)'
+                                : 'Marcar música como conferida'
+                            }
+                            onClick={() => handleToggleReviewed(item)}
+                          >
+                            <Check size={13} />
+                            <span>{item.reviewed ? 'Conferida' : 'Conferir'}</span>
+                          </button>
                           <button
                             type="button"
                             className={`btn btn-sm ${isPlaying ? 'btn-playing' : 'btn-secondary'}`}
@@ -971,8 +1147,29 @@ export default function AdminPanel({ onBackToForm }) {
             </div>
             <div className="player-subtitle">
               {activeAudio.submission.student_name} • {activeAudio.submission.phone}
+              {normalizeStartTimeDisplay(activeAudio.submission.start_time)
+                ? ` • Início: ${normalizeStartTimeDisplay(activeAudio.submission.start_time)}`
+                : ''}
             </div>
           </div>
+          {normalizeStartTimeDisplay(activeAudio.submission.start_time) && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                const parsed = parseStartTimeInput(
+                  normalizeStartTimeDisplay(activeAudio.submission.start_time)
+                );
+                if (parsed.valid && audioRef.current) {
+                  audioRef.current.currentTime = parsed.seconds;
+                  audioRef.current.play().catch(() => {});
+                }
+              }}
+            >
+              <Scissors size={13} />
+              <span>Ir para {normalizeStartTimeDisplay(activeAudio.submission.start_time)}</span>
+            </button>
+          )}
           <audio ref={audioRef} className="player-audio" src={activeAudio.url} controls />
           <button
             type="button"

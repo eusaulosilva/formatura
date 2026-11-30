@@ -400,6 +400,78 @@ a:hover {
   border-radius: 8px;
 }
 
+.heavy-file-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--warning-bg);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  color: #fde68a;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.start-time-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.start-time-row .input-control {
+  flex: 1;
+}
+
+/* Comprovante de envio */
+.receipt-card {
+  text-align: left;
+  background: rgba(10, 15, 30, 0.65);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 20px;
+}
+
+.receipt-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.86rem;
+}
+
+.receipt-row:last-child {
+  border-bottom: none;
+}
+
+.receipt-row span {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.receipt-row strong {
+  color: var(--text-primary);
+  text-align: right;
+  word-break: break-word;
+}
+
+.receipt-protocol {
+  color: var(--gold-bright) !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.04em;
+}
+
+.receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
 /* ===========================
  * BOTÕES
  * =========================== */
@@ -461,6 +533,16 @@ a:hover {
   background: var(--gold-dim);
   border-color: var(--gold);
   color: var(--gold-bright);
+}
+
+.btn-reviewed {
+  background: var(--success-bg);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--success);
+}
+
+.btn-reviewed:hover:not(:disabled) {
+  background: rgba(52, 211, 153, 0.2);
 }
 
 .btn-danger {
@@ -1036,6 +1118,27 @@ a:hover {
   align-items: flex-start;
   gap: 6px;
   min-width: 220px;
+}
+
+.file-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.start-time-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(168, 85, 247, 0.14);
+  border: 1px solid rgba(192, 132, 252, 0.34);
+  color: #e9d5ff;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .file-badge {

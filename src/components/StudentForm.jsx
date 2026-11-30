@@ -2,12 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CalendarX2,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   FolderOpen,
   GraduationCap,
+  Info,
   MapPin,
   Music,
+  Scissors,
   ShieldCheck,
   Upload
 } from 'lucide-react';
@@ -19,12 +23,17 @@ import {
   submitStudentSong
 } from '../services/musicService.js';
 import {
+  buildProtocolCode,
   computeFileSha256,
   formatBytes,
+  formatDateBR,
+  formatDuration,
   formatPhoneBR,
   getFileExtension,
   inspectAudioPlayability,
   isValidPhoneBR,
+  normalizeStartTimeDisplay,
+  parseStartTimeInput,
   sanitizeFilenameBase,
   validateAudioFile
 } from '../utils/audioUtils.js';
@@ -35,6 +44,9 @@ export default function StudentForm({ onOpenAdmin }) {
   );
   const [studentName, setStudentName] = useState('');
   const [phone, setPhone] = useState('');
+  const [startTimeInput, setStartTimeInput] = useState('');
+  const [previewCurrentSec, setPreviewCurrentSec] = useState(0);
+
   const [selectedFile, setSelectedFile] = useState(null);
   const [audioMeta, setAudioMeta] = useState(null); // { durationSeconds, durationFormatted }
   const [validatingAudio, setValidatingAudio] = useState(false);
@@ -45,6 +57,7 @@ export default function StudentForm({ onOpenAdmin }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [progress, setProgress] = useState({ percent: 0, label: '', stage: '' });
   const [submittedRecord, setSubmittedRecord] = useState(null);
+  const [copiedReceipt, setCopiedReceipt] = useState(false);
 
   const cachedStatus = getCachedFormStatus();
   const [submissionsOpen, setSubmissionsOpen] = useState(
@@ -56,6 +69,7 @@ export default function StudentForm({ onOpenAdmin }) {
   );
 
   const fileInputRef = useRef(null);
+  const previewAudioRef = useRef(null);
   const precomputedShaRef = useRef({ file: null, promise: null });
   const mode = getServiceMode();
 
@@ -93,6 +107,10 @@ export default function StudentForm({ onOpenAdmin }) {
       }`
     : '';
 
+  const isHeavyFile =
+    selectedFile &&
+    (selectedFile.size > 10 * 1024 * 1024 || getFileExtension(selectedFile.name) === '.wav');
+
   async function handleFilePick(file) {
     setErrorMsg('');
     if (!file) return;
@@ -104,7 +122,6 @@ export default function StudentForm({ onOpenAdmin }) {
       return;
     }
 
-    // Validação real de reprodução/decodificação contra arquivos corrompidos ou falsos MP3
     setValidatingAudio(true);
     const playability = await inspectAudioPlayability(file);
     setValidatingAudio(false);
@@ -121,6 +138,7 @@ export default function StudentForm({ onOpenAdmin }) {
       durationSeconds: playability.durationSeconds,
       durationFormatted: playability.durationFormatted
     });
+    setPreviewCurrentSec(0);
     setPreviewUrl(URL.createObjectURL(file));
 
     // Pré-calcula o SHA-256 em segundo plano enquanto o formando preenche os demais campos
@@ -135,8 +153,45 @@ export default function StudentForm({ onOpenAdmin }) {
     setPreviewUrl('');
     setSelectedFile(null);
     setAudioMeta(null);
+    setPreviewCurrentSec(0);
+    setStartTimeInput('');
     precomputedShaRef.current = { file: null, promise: null };
     if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  function buildReceiptText(record) {
+    const protocol = buildProtocolCode(record.id);
+    const startDisplay = normalizeStartTimeDisplay(record.start_time) || 'Do início';
+    const lines = [
+      `Comprovante de Envio — ${APP_CONFIG.eventName}`,
+      `Protocolo: ${protocol}`,
+      `Formando: ${record.student_name}`,
+      `Local / Pasta: ${record.location}`,
+      `Arquivo: ${record.download_filename}`,
+      `Duração: ${record.duration_formatted || '—'} | Início: ${startDisplay}`,
+      `Enviado em: ${formatDateBR(record.created_at)}`
+    ];
+    return lines.join('\n');
+  }
+
+  async function handleCopyReceipt() {
+    if (!submittedRecord) return;
+    const text = buildReceiptText(submittedRecord);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedReceipt(true);
+      setTimeout(() => setCopiedReceipt(false), 2600);
+    } catch {
+      // fallback simples
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      setCopiedReceipt(true);
+      setTimeout(() => setCopiedReceipt(false), 2600);
+    }
   }
 
   async function handleSubmit(event) {
@@ -163,6 +218,12 @@ export default function StudentForm({ onOpenAdmin }) {
       return;
     }
 
+    const parsedStart = parseStartTimeInput(startTimeInput, audioMeta.durationSeconds);
+    if (!parsedStart.valid) {
+      setErrorMsg(parsedStart.error);
+      return;
+    }
+
     setIsSubmitting(true);
     setProgress({ percent: 10, label: 'Validando áudio...', stage: 'preparing' });
 
@@ -179,6 +240,7 @@ export default function StudentForm({ onOpenAdmin }) {
         file: selectedFile,
         durationSeconds: audioMeta.durationSeconds,
         durationFormatted: audioMeta.durationFormatted,
+        startTime: parsedStart.formatted,
         precomputedSha256,
         onProgress: (percent, label, stage = 'uploading') => {
           setProgress({ percent, label: label || 'Enviando música...', stage });
@@ -186,6 +248,7 @@ export default function StudentForm({ onOpenAdmin }) {
       });
 
       setSubmittedRecord(submission);
+      setCopiedReceipt(false);
       setStudentName('');
       setPhone('');
       clearFile();
@@ -240,19 +303,53 @@ export default function StudentForm({ onOpenAdmin }) {
                 </div>
                 <h2>Música recebida e verificada!</h2>
                 <p>
-                  Seu áudio foi validado, salvo com integridade confirmada (SHA-256) e copiado para
-                  o backup de segurança da formatura.
+                  Seu áudio foi salvo com integridade confirmada (SHA-256). Guarde ou copie seu
+                  comprovante abaixo:
                 </p>
-                <div className="success-file-pill">
-                  <FolderOpen size={17} />
-                  <span>
-                    {submittedRecord.location} / {submittedRecord.download_filename}
-                    {submittedRecord.duration_formatted && submittedRecord.duration_formatted !== '—'
-                      ? ` (${submittedRecord.duration_formatted})`
-                      : ''}
-                  </span>
+
+                <div className="receipt-card">
+                  <div className="receipt-row">
+                    <span>Protocolo</span>
+                    <strong className="receipt-protocol">
+                      {buildProtocolCode(submittedRecord.id)}
+                    </strong>
+                  </div>
+                  <div className="receipt-row">
+                    <span>Formando</span>
+                    <strong>{submittedRecord.student_name}</strong>
+                  </div>
+                  <div className="receipt-row">
+                    <span>Local / Pasta</span>
+                    <strong>{submittedRecord.location}</strong>
+                  </div>
+                  <div className="receipt-row">
+                    <span>Arquivo</span>
+                    <strong>{submittedRecord.download_filename}</strong>
+                  </div>
+                  <div className="receipt-row">
+                    <span>Duração / Início</span>
+                    <strong>
+                      {submittedRecord.duration_formatted || '—'} •{' '}
+                      {normalizeStartTimeDisplay(submittedRecord.start_time)
+                        ? `A partir de ${normalizeStartTimeDisplay(submittedRecord.start_time)}`
+                        : 'Do início'}
+                    </strong>
+                  </div>
+                  <div className="receipt-row">
+                    <span>Data / Hora</span>
+                    <strong>{formatDateBR(submittedRecord.created_at)}</strong>
+                  </div>
                 </div>
-                <div>
+
+                <div className="receipt-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleCopyReceipt}
+                  >
+                    {copiedReceipt ? <Check size={16} /> : <Copy size={16} />}
+                    <span>{copiedReceipt ? 'Comprovante copiado!' : 'Copiar comprovante'}</span>
+                  </button>
                   <button
                     type="button"
                     className="btn btn-secondary"
@@ -454,11 +551,68 @@ export default function StudentForm({ onOpenAdmin }) {
                           Trocar
                         </button>
                       </div>
+
                       {previewUrl && (
-                        <audio className="audio-preview" src={previewUrl} controls preload="metadata" />
+                        <audio
+                          ref={previewAudioRef}
+                          className="audio-preview"
+                          src={previewUrl}
+                          controls
+                          preload="metadata"
+                          onTimeUpdate={(e) =>
+                            setPreviewCurrentSec(Math.floor(e.currentTarget.currentTime || 0))
+                          }
+                        />
+                      )}
+
+                      {isHeavyFile && (
+                        <div className="heavy-file-tip">
+                          <Info size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                          <span>
+                            Arquivo grande ({formatBytes(selectedFile.size)}): o envio pode levar
+                            alguns segundos extras. Se preferir mais rapidez, use formato{' '}
+                            <strong>.MP3</strong>.
+                          </span>
+                        </div>
                       )}
                     </div>
                   )}
+                </div>
+
+                {/* Campo opcional: Minuto de entrada */}
+                <div className="field-group">
+                  <label className="field-label" htmlFor="startTimeInput">
+                    <span>Minuto de entrada da música</span>
+                    <span className="field-hint">Opcional</span>
+                  </label>
+                  <div className="start-time-row">
+                    <input
+                      id="startTimeInput"
+                      type="text"
+                      className="input-control"
+                      placeholder="Ex.: 0:45 (deixe em branco para tocar do início)"
+                      maxLength={8}
+                      value={startTimeInput}
+                      onChange={(e) => {
+                        setStartTimeInput(e.target.value);
+                        setErrorMsg('');
+                      }}
+                    />
+                    {selectedFile && previewCurrentSec > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        title="Preencher com o minuto atual do player acima"
+                        onClick={() => {
+                          setStartTimeInput(formatDuration(previewCurrentSec));
+                          setErrorMsg('');
+                        }}
+                      >
+                        <Scissors size={13} />
+                        <span>Usar {formatDuration(previewCurrentSec)}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <button

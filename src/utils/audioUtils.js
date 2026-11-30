@@ -289,6 +289,87 @@ export function normalizeDurationDisplay(raw) {
   return str;
 }
 
+/**
+ * Faz o parse do minuto de início opcional (ex.: "0:45", "1:20", "45").
+ * Valida contra a duração total do áudio quando disponível.
+ */
+export function parseStartTimeInput(raw, maxDurationSeconds = 0) {
+  const clean = String(raw || '').trim();
+  if (!clean) {
+    return { valid: true, seconds: 0, formatted: '' };
+  }
+
+  let totalSeconds = -1;
+
+  if (/^\d{1,3}$/.test(clean)) {
+    totalSeconds = Number(clean);
+  } else {
+    const parts = clean.split(':');
+    if (parts.length === 2 && /^\d{1,2}$/.test(parts[0]) && /^\d{2}$/.test(parts[1])) {
+      const mins = Number(parts[0]);
+      const secs = Number(parts[1]);
+      if (secs < 60) totalSeconds = mins * 60 + secs;
+    } else if (
+      parts.length === 3 &&
+      /^\d{1,2}$/.test(parts[0]) &&
+      /^\d{2}$/.test(parts[1]) &&
+      /^\d{2}$/.test(parts[2])
+    ) {
+      const hrs = Number(parts[0]);
+      const mins = Number(parts[1]);
+      const secs = Number(parts[2]);
+      if (mins < 60 && secs < 60) totalSeconds = hrs * 3600 + mins * 60 + secs;
+    }
+  }
+
+  if (totalSeconds < 0) {
+    return {
+      valid: false,
+      error: 'Informe o minuto de entrada no formato MM:SS (ex.: 0:45 ou 1:20).'
+    };
+  }
+
+  if (maxDurationSeconds > 0 && totalSeconds >= maxDurationSeconds) {
+    return {
+      valid: false,
+      error: `O minuto de entrada (${formatDuration(totalSeconds)}) ultrapassa a duração da música (${formatDuration(maxDurationSeconds)}).`
+    };
+  }
+
+  return {
+    valid: true,
+    seconds: totalSeconds,
+    formatted: totalSeconds === 0 ? '' : formatDuration(totalSeconds)
+  };
+}
+
+export function normalizeStartTimeDisplay(raw) {
+  const clean = String(raw ?? '').trim();
+  if (!clean || clean === '—' || clean.toLowerCase() === 'do início' || clean === '00:00' || clean === '0:00') {
+    return '';
+  }
+  const normalized = normalizeDurationDisplay(clean);
+  if (normalized === '—' || normalized === '00:00') return '';
+  return normalized;
+}
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildProtocolCode(id) {
+  const clean = String(id || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, 8)
+    .toUpperCase();
+  return clean ? `#${clean}` : '#OK';
+}
+
 export function formatDatePartsBR(isoString) {
   if (!isoString) return { date: '—', time: '' };
   const date = new Date(isoString);
@@ -350,6 +431,8 @@ export function generateSubmissionsCsv(submissions) {
     'Telefone',
     'Nome do Arquivo',
     'Duração',
+    'Início da Música',
+    'Conferida',
     'Tamanho',
     'SHA-256',
     'Data de Envio',
@@ -362,6 +445,8 @@ export function generateSubmissionsCsv(submissions) {
     escapeCsvCell(item.phone),
     escapeCsvCell(item.download_filename),
     escapeCsvCell(normalizeDurationDisplay(item.duration_formatted)),
+    escapeCsvCell(normalizeStartTimeDisplay(item.start_time) || 'Do início'),
+    escapeCsvCell(item.reviewed ? 'Sim' : 'Não'),
     escapeCsvCell(formatBytes(item.file_size)),
     escapeCsvCell(item.sha256 || ''),
     escapeCsvCell(formatDateBR(item.created_at)),

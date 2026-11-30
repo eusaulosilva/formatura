@@ -298,6 +298,7 @@ export async function submitStudentSong({
   file,
   durationSeconds,
   durationFormatted,
+  startTime,
   precomputedSha256,
   onProgress
 }) {
@@ -309,6 +310,7 @@ export async function submitStudentSong({
   const trimmedName = studentName.trim();
   const trimmedPhone = phone.trim();
   const cleanLocation = sanitizeFolderName(location);
+  const cleanStartTime = String(startTime || '').trim();
   const ext = validation.extension;
   const mimeType = resolveAudioMimeType(file);
 
@@ -327,6 +329,21 @@ export async function submitStudentSong({
 
     onProgress?.(50, 'Verificando pasta local...', 'uploading');
     const existing = await demoGetAllRecords();
+
+    // Bloqueio contra envio duplicado idêntico pelo mesmo aluno na mesma pasta
+    const duplicate = existing.find(
+      (r) =>
+        r.location.toLowerCase() === cleanLocation.toLowerCase() &&
+        r.student_name.trim().toLowerCase() === trimmedName.toLowerCase() &&
+        sha256 &&
+        r.sha256 === sha256
+    );
+    if (duplicate) {
+      throw new Error(
+        `Esta mesma música já foi enviada anteriormente para "${trimmedName}" na pasta ${cleanLocation} (${duplicate.download_filename}).`
+      );
+    }
+
     const sameFolderNames = existing
       .filter((r) => r.location.toLowerCase() === cleanLocation.toLowerCase())
       .map((r) => r.download_filename);
@@ -345,6 +362,8 @@ export async function submitStudentSong({
       file_size: file.size,
       mime_type: mimeType,
       duration_formatted: durationFormatted || '—',
+      start_time: cleanStartTime,
+      reviewed: false,
       sha256,
       backup_url: '',
       file_id: id,
@@ -385,6 +404,7 @@ export async function submitStudentSong({
       expectedSha256: sha256,
       durationSeconds: Number(durationSeconds) || 0,
       durationFormatted: durationFormatted || '',
+      startTime: cleanStartTime,
       fileBase64
     },
     file.size,
@@ -578,6 +598,26 @@ export async function updateSubmissionFile(submission, { newBaseName, newLocatio
     id: submission.id,
     newBaseName: newBaseName.trim(),
     newLocation: targetLocation
+  });
+  return data.submission;
+}
+
+export async function toggleSubmissionReviewed(submission, reviewed) {
+  if (getServiceMode() === 'demo') {
+    const current = await demoGetRecordById(submission.id);
+    if (!current) throw new Error('Registro não encontrado.');
+    current.reviewed = Boolean(reviewed);
+    await demoPutRecord(current);
+    const { blob, ...meta } = current;
+    return meta;
+  }
+
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  const data = await callAppsScript({
+    action: 'toggle_reviewed',
+    token,
+    id: submission.id,
+    reviewed: Boolean(reviewed)
   });
   return data.submission;
 }
