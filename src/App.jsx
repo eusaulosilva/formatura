@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { APP_CONFIG } from './config.js';
 import StudentForm from './components/StudentForm.jsx';
-import AdminPanel from './components/AdminPanel.jsx';
+
+// Carrega o Painel Admin (e JSZip) apenas quando alguém acessa #/admin,
+// deixando o carregamento do formulário público muito mais leve no celular.
+const AdminPanel = lazy(() => import('./components/AdminPanel.jsx'));
 
 function detectRoute() {
   const hash = window.location.hash.replace(/^#/, '');
@@ -42,9 +45,21 @@ export default function App() {
     }
   }
 
-  return route === 'admin' ? (
-    <AdminPanel onBackToForm={() => navigateTo('form')} />
-  ) : (
-    <StudentForm onOpenAdmin={() => navigateTo('admin')} />
-  );
+  if (route === 'admin') {
+    return (
+      <Suspense
+        fallback={
+          <div className="login-wrapper">
+            <div className="card login-card" style={{ textAlign: 'center' }}>
+              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>Carregando painel...</p>
+            </div>
+          </div>
+        }
+      >
+        <AdminPanel onBackToForm={() => navigateTo('form')} />
+      </Suspense>
+    );
+  }
+
+  return <StudentForm onOpenAdmin={() => navigateTo('admin')} />;
 }

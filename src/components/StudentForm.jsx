@@ -12,8 +12,14 @@ import {
   Upload
 } from 'lucide-react';
 import { APP_CONFIG } from '../config.js';
-import { getFormStatus, getServiceMode, submitStudentSong } from '../services/musicService.js';
 import {
+  getCachedFormStatus,
+  getFormStatus,
+  getServiceMode,
+  submitStudentSong
+} from '../services/musicService.js';
+import {
+  computeFileSha256,
   formatBytes,
   formatPhoneBR,
   getFileExtension,
@@ -40,15 +46,20 @@ export default function StudentForm({ onOpenAdmin }) {
   const [progress, setProgress] = useState({ percent: 0, label: '', stage: '' });
   const [submittedRecord, setSubmittedRecord] = useState(null);
 
-  const [checkingStatus, setCheckingStatus] = useState(true);
-  const [submissionsOpen, setSubmissionsOpen] = useState(true);
+  const cachedStatus = getCachedFormStatus();
+  const [submissionsOpen, setSubmissionsOpen] = useState(
+    cachedStatus ? cachedStatus.submissionsOpen !== false : true
+  );
   const [closedMessage, setClosedMessage] = useState(
-    'O prazo para envio das músicas foi encerrado pela comissão de formatura.'
+    cachedStatus?.closedMessage ||
+      'O prazo para envio das músicas foi encerrado pela comissão de formatura.'
   );
 
   const fileInputRef = useRef(null);
+  const precomputedShaRef = useRef({ file: null, promise: null });
   const mode = getServiceMode();
 
+  // Revalida status em segundo plano sem travar a abertura instantânea do formulário
   useEffect(() => {
     let active = true;
     (async () => {
@@ -59,8 +70,6 @@ export default function StudentForm({ onOpenAdmin }) {
         if (status.closedMessage) setClosedMessage(status.closedMessage);
       } catch {
         // Se falhar a checagem inicial, mantém formulário visível e o servidor valida no envio
-      } finally {
-        if (active) setCheckingStatus(false);
       }
     })();
     return () => {
@@ -113,6 +122,12 @@ export default function StudentForm({ onOpenAdmin }) {
       durationFormatted: playability.durationFormatted
     });
     setPreviewUrl(URL.createObjectURL(file));
+
+    // Pré-calcula o SHA-256 em segundo plano enquanto o formando preenche os demais campos
+    precomputedShaRef.current = {
+      file,
+      promise: computeFileSha256(file).catch(() => '')
+    };
   }
 
   function clearFile() {
@@ -120,6 +135,7 @@ export default function StudentForm({ onOpenAdmin }) {
     setPreviewUrl('');
     setSelectedFile(null);
     setAudioMeta(null);
+    precomputedShaRef.current = { file: null, promise: null };
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
@@ -151,6 +167,11 @@ export default function StudentForm({ onOpenAdmin }) {
     setProgress({ percent: 10, label: 'Validando áudio...', stage: 'preparing' });
 
     try {
+      const precomputedSha256 =
+        precomputedShaRef.current.file === selectedFile && precomputedShaRef.current.promise
+          ? await precomputedShaRef.current.promise
+          : '';
+
       const submission = await submitStudentSong({
         studentName,
         phone,
@@ -158,6 +179,7 @@ export default function StudentForm({ onOpenAdmin }) {
         file: selectedFile,
         durationSeconds: audioMeta.durationSeconds,
         durationFormatted: audioMeta.durationFormatted,
+        precomputedSha256,
         onProgress: (percent, label, stage = 'uploading') => {
           setProgress({ percent, label: label || 'Enviando música...', stage });
         }
@@ -203,13 +225,7 @@ export default function StudentForm({ onOpenAdmin }) {
               </div>
             )}
 
-            {checkingStatus ? (
-              <div className="closed-state">
-                <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-                  Carregando formulário...
-                </p>
-              </div>
-            ) : !submissionsOpen ? (
+            {!submissionsOpen ? (
               <div className="closed-state">
                 <div className="closed-icon">
                   <CalendarX2 size={34} />

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import {
   AlertCircle,
   CheckCircle2,
@@ -22,11 +21,11 @@ import {
 } from 'lucide-react';
 import { APP_CONFIG } from '../config.js';
 import {
-  checkAdminSession,
   deleteSubmission,
   downloadSubmissionBlob,
   getServiceMode,
   listSubmissions,
+  restoreAdminSessionAndList,
   setSubmissionsStatus,
   signInAdmin,
   signOutAdmin,
@@ -106,13 +105,20 @@ export default function AdminPanel({ onBackToForm }) {
     let active = true;
     (async () => {
       try {
-        const session = await checkAdminSession();
+        // Restaura sessão e já carrega a lista em 1 única requisição
+        const session = await restoreAdminSessionAndList();
         if (!active) return;
         if (session) {
           setIsAuthenticated(true);
+          setSubmissions(session.submissions || []);
           setDriveFolderUrl(session.driveFolderUrl || '');
           setSheetUrl(session.sheetUrl || '');
-          await loadSubmissions();
+          if (typeof session.submissionsOpen === 'boolean') {
+            setSubmissionsOpen(session.submissionsOpen);
+          }
+          if (session.closedMessage) {
+            setClosedMessage(session.closedMessage);
+          }
         }
       } finally {
         if (active) setCheckingSession(false);
@@ -203,9 +209,15 @@ export default function AdminPanel({ onBackToForm }) {
       const session = await signInAdmin(password);
       setPassword('');
       setIsAuthenticated(true);
+      setSubmissions(session.submissions || []);
       setDriveFolderUrl(session.driveFolderUrl || '');
       setSheetUrl(session.sheetUrl || '');
-      await loadSubmissions();
+      if (typeof session.submissionsOpen === 'boolean') {
+        setSubmissionsOpen(session.submissionsOpen);
+      }
+      if (session.closedMessage) {
+        setClosedMessage(session.closedMessage);
+      }
     } catch (err) {
       setLoginError(err?.message || 'Erro ao fazer login.');
     } finally {
@@ -381,26 +393,43 @@ export default function AdminPanel({ onBackToForm }) {
   async function handleDownloadZip() {
     if (filteredSubmissions.length === 0) return;
     setAlertState(null);
-    setZipProgress({ percent: 5, label: 'Iniciando download das músicas...' });
+    setZipProgress({ percent: 5, label: 'Preparando compactador .ZIP...' });
 
     try {
+      // Carrega JSZip sob demanda (não pesa no carregamento inicial do site)
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       zip.file('lista_formandos.csv', generateSubmissionsCsv(filteredSubmissions));
 
       const organizeInSubfolders = selectedLocation === 'ALL';
+      const total = filteredSubmissions.length;
+      let completed = 0;
+      let cursor = 0;
+      const CONCURRENCY = Math.min(3, total);
 
-      for (let i = 0; i < filteredSubmissions.length; i += 1) {
-        const item = filteredSubmissions[i];
-        setZipProgress({
-          percent: Math.round((i / filteredSubmissions.length) * 85),
-          label: `Baixando ${i + 1} de ${filteredSubmissions.length}: ${item.location} / ${item.download_filename}`
-        });
-        const blob = await downloadSubmissionBlob(item);
-        const zipPath = organizeInSubfolders
-          ? `${item.location || 'Geral'}/${item.download_filename}`
-          : item.download_filename;
-        zip.file(zipPath, blob);
+      async function downloadWorker() {
+        while (cursor < total) {
+          const index = cursor;
+          cursor += 1;
+          const item = filteredSubmissions[index];
+          const blob = await downloadSubmissionBlob(item);
+          const zipPath = organizeInSubfolders
+            ? `${item.location || 'Geral'}/${item.download_filename}`
+            : item.download_filename;
+          zip.file(zipPath, blob);
+          completed += 1;
+          setZipProgress({
+            percent: Math.round((completed / total) * 85),
+            label: `Baixadas ${completed} de ${total}: ${item.location} / ${item.download_filename}`
+          });
+        }
       }
+
+      setZipProgress({
+        percent: 8,
+        label: `Baixando ${total} música(s) em paralelo...`
+      });
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => downloadWorker()));
 
       setZipProgress({ percent: 90, label: 'Compactando arquivo .ZIP...' });
       const zipBlob = await zip.generateAsync(
@@ -421,7 +450,7 @@ export default function AdminPanel({ onBackToForm }) {
 
       setAlertState({
         type: 'success',
-        text: `${filteredSubmissions.length} música(s) baixada(s) no ZIP${
+        text: `${total} música(s) baixada(s) no ZIP${
           organizeInSubfolders ? ' separadas por pasta de cada local' : ` (${selectedLocation})`
         }!`
       });

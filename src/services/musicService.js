@@ -1,6 +1,8 @@
 /**
  * Camada de serviço unificada:
  * - Modo Google Drive + Planilhas (via Google Apps Script) com verificação SHA-256 + backup automático
+ * - Cache em memória de áudios baixados (Ouvir -> Baixar -> ZIP sem baixar o mesmo arquivo 2x)
+ * - Cache rápido de status do formulário para abertura instantânea
  * - Modo Demonstração Local (IndexedDB no navegador) para testes imediatos
  */
 import { APP_CONFIG, isAppsScriptConfigured } from '../config.js';
@@ -20,8 +22,55 @@ const DEMO_DB_NAME = 'formatura_drive_demo_v2';
 const DEMO_STORE_NAME = 'submissions';
 const SESSION_TOKEN_KEY = 'formatura_admin_session_token';
 const DEMO_STATUS_KEY = 'formatura_demo_submissions_status';
+const FORM_STATUS_CACHE_KEY = 'formatura_form_status_cache_v1';
 const DEFAULT_CLOSED_MESSAGE =
   'O prazo para envio das músicas foi encerrado pela comissão de formatura.';
+
+// Cache LRU em memória para áudios baixados no Painel Admin (evita re-download ao Ouvir + Baixar + ZIP)
+const MAX_CACHED_BLOBS = 25;
+const MAX_CACHED_BYTES = 140 * 1024 * 1024;
+const audioBlobCache = new Map();
+let audioBlobCacheBytes = 0;
+
+function getCachedAudioBlob(fileId) {
+  if (!fileId || !audioBlobCache.has(fileId)) return null;
+  const blob = audioBlobCache.get(fileId);
+  // Move para o final (LRU)
+  audioBlobCache.delete(fileId);
+  audioBlobCache.set(fileId, blob);
+  return blob;
+}
+
+function putCachedAudioBlob(fileId, blob) {
+  if (!fileId || !blob || blob.size > 25 * 1024 * 1024) return;
+  if (audioBlobCache.has(fileId)) {
+    audioBlobCacheBytes -= audioBlobCache.get(fileId).size;
+    audioBlobCache.delete(fileId);
+  }
+  while (
+    audioBlobCache.size >= MAX_CACHED_BLOBS ||
+    audioBlobCacheBytes + blob.size > MAX_CACHED_BYTES
+  ) {
+    const oldestKey = audioBlobCache.keys().next().value;
+    if (!oldestKey) break;
+    audioBlobCacheBytes -= audioBlobCache.get(oldestKey).size;
+    audioBlobCache.delete(oldestKey);
+  }
+  audioBlobCache.set(fileId, blob);
+  audioBlobCacheBytes += blob.size;
+}
+
+function invalidateCachedAudioBlob(fileId) {
+  if (fileId && audioBlobCache.has(fileId)) {
+    audioBlobCacheBytes -= audioBlobCache.get(fileId).size;
+    audioBlobCache.delete(fileId);
+  }
+}
+
+function clearAudioBlobCache() {
+  audioBlobCache.clear();
+  audioBlobCacheBytes = 0;
+}
 
 function readDemoStatus() {
   try {
@@ -43,16 +92,46 @@ export function getServiceMode() {
   return isAppsScriptConfigured() ? 'google' : 'demo';
 }
 
+/**
+ * Lê instantaneamente o último status conhecido (cache local) para evitar tela de loading bloqueante.
+ */
+export function getCachedFormStatus() {
+  if (getServiceMode() === 'demo') {
+    return readDemoStatus();
+  }
+  try {
+    const raw = sessionStorage.getItem(FORM_STATUS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return {
+      submissionsOpen: parsed.submissionsOpen !== false,
+      closedMessage: parsed.closedMessage || DEFAULT_CLOSED_MESSAGE
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedFormStatus(status) {
+  try {
+    sessionStorage.setItem(FORM_STATUS_CACHE_KEY, JSON.stringify(status));
+  } catch {
+    // ignora storage bloqueado
+  }
+}
+
 export async function getFormStatus() {
   if (getServiceMode() === 'demo') {
     return readDemoStatus();
   }
 
   const data = await callAppsScript({ action: 'status' });
-  return {
+  const status = {
     submissionsOpen: data.submissionsOpen !== false,
     closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
   };
+  saveCachedFormStatus(status);
+  return status;
 }
 
 export async function setSubmissionsStatus({ submissionsOpen, closedMessage }) {
@@ -71,10 +150,12 @@ export async function setSubmissionsStatus({ submissionsOpen, closedMessage }) {
     submissionsOpen: Boolean(submissionsOpen),
     closedMessage: cleanMessage
   });
-  return {
+  const next = {
     submissionsOpen: data.submissionsOpen !== false,
     closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
   };
+  saveCachedFormStatus(next);
+  return next;
 }
 
 /* ============================
@@ -110,8 +191,7 @@ async function callAppsScript(payload) {
 }
 
 /**
- * Envio via fetch() com Content-Type text/plain (sem preflight CORS OPTIONS,
- * que o Google Apps Script não aceita — registrar listeners em xhr.upload força OPTIONS).
+ * Envio via fetch() com Content-Type text/plain (sem preflight CORS OPTIONS).
  * Mantém a barra de progresso animada e informativa durante todas as etapas.
  */
 async function callAppsScriptUpload(payload, originalFileSize, onProgress) {
@@ -122,7 +202,6 @@ async function callAppsScriptUpload(payload, originalFileSize, onProgress) {
   const timer = setInterval(() => {
     const elapsedSec = (Date.now() - startedAt) / 1000;
     const ratio = Math.min(1, elapsedSec / estimatedSeconds);
-    // Avança suavemente de 28% até 92% enquanto aguarda a confirmação do Google Drive
     const target = 28 + ratio * 64;
     currentPercent = Math.min(92, Math.max(currentPercent, target));
 
@@ -219,6 +298,7 @@ export async function submitStudentSong({
   file,
   durationSeconds,
   durationFormatted,
+  precomputedSha256,
   onProgress
 }) {
   const validation = validateAudioFile(file, APP_CONFIG);
@@ -236,16 +316,16 @@ export async function submitStudentSong({
     throw new Error('Selecione o local (pasta) da formatura.');
   }
 
-  onProgress?.(15, 'Calculando assinatura de integridade (SHA-256)...');
-  const sha256 = await computeFileSha256(file);
-
   if (getServiceMode() === 'demo') {
     const demoStatus = readDemoStatus();
     if (!demoStatus.submissionsOpen) {
       throw new Error(`Prazo de envio encerrado. ${demoStatus.closedMessage}`);
     }
 
-    onProgress?.(40, 'Verificando pasta local...');
+    onProgress?.(20, 'Calculando assinatura de integridade (SHA-256)...', 'preparing');
+    const sha256 = precomputedSha256 || (await computeFileSha256(file));
+
+    onProgress?.(50, 'Verificando pasta local...', 'uploading');
     const existing = await demoGetAllRecords();
     const sameFolderNames = existing
       .filter((r) => r.location.toLowerCase() === cleanLocation.toLowerCase())
@@ -253,7 +333,7 @@ export async function submitStudentSong({
 
     const downloadFilename = buildUniqueDownloadFilename(trimmedName, ext, sameFolderNames);
     const id = crypto.randomUUID ? crypto.randomUUID() : `demo-${Date.now()}-${Math.random()}`;
-    onProgress?.(75, `Salvando em ${cleanLocation}/${downloadFilename}...`);
+    onProgress?.(80, `Salvando em ${cleanLocation}/${downloadFilename}...`, 'processing');
 
     const record = {
       id,
@@ -274,14 +354,18 @@ export async function submitStudentSong({
     };
 
     await demoPutRecord(record);
-    onProgress?.(100, 'Concluído com integridade verificada!');
+    onProgress?.(100, 'Concluído com integridade verificada!', 'done');
     const { blob, ...submission } = record;
     return submission;
   }
 
   // MODO GOOGLE DRIVE + PLANILHA + BACKUP AUTOMÁTICO
-  onProgress?.(20, 'Preparando arquivo para envio...', 'preparing');
-  const fileBase64 = await fileToBase64(file);
+  // Executa hash SHA-256 (se ainda não pré-calculado) e codificação Base64 em paralelo!
+  onProgress?.(18, 'Preparando e validando assinatura do arquivo...', 'preparing');
+  const [sha256, fileBase64] = await Promise.all([
+    precomputedSha256 ? Promise.resolve(precomputedSha256) : computeFileSha256(file),
+    fileToBase64(file)
+  ]);
 
   onProgress?.(
     28,
@@ -312,22 +396,31 @@ export async function submitStudentSong({
 }
 
 /* ============================
- * AUTENTICAÇÃO DO ADMIN
+ * AUTENTICAÇÃO DO ADMIN (1 ÚNICA REQUISIÇÃO!)
  * ============================ */
-export async function checkAdminSession() {
+export async function restoreAdminSessionAndList() {
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
   if (!token) return null;
 
   if (getServiceMode() === 'demo') {
-    return { token, driveFolderUrl: '', sheetUrl: '' };
+    const data = await listSubmissions();
+    return { token, ...data };
   }
 
   try {
-    const data = await callAppsScript({ action: 'verify', token });
+    // Valida sessão e já carrega a lista em 1 única viagem ao servidor (2x mais rápido!)
+    const data = await callAppsScript({ action: 'list', token });
+    const status = {
+      submissionsOpen: data.submissionsOpen !== false,
+      closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
+    };
+    saveCachedFormStatus(status);
     return {
       token,
+      submissions: data.submissions || [],
       driveFolderUrl: data.driveFolderUrl || '',
-      sheetUrl: data.sheetUrl || ''
+      sheetUrl: data.sheetUrl || '',
+      ...status
     };
   } catch {
     sessionStorage.removeItem(SESSION_TOKEN_KEY);
@@ -342,21 +435,40 @@ export async function signInAdmin(password) {
     }
     const token = 'demo-session';
     sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-    return { token, driveFolderUrl: '', sheetUrl: '' };
+    const data = await listSubmissions();
+    return { token, ...data };
   }
 
-  const data = await callAppsScript({ action: 'login', password });
+  const data = await callAppsScript({ action: 'login', password, includeList: true });
   sessionStorage.setItem(SESSION_TOKEN_KEY, data.token);
+
+  // Compatível tanto com Code.gs otimizado (retorna submissions direto) quanto com versão anterior
+  if (Array.isArray(data.submissions)) {
+    const status = {
+      submissionsOpen: data.submissionsOpen !== false,
+      closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
+    };
+    saveCachedFormStatus(status);
+    return {
+      token: data.token,
+      submissions: data.submissions,
+      driveFolderUrl: data.driveFolderUrl || '',
+      sheetUrl: data.sheetUrl || '',
+      ...status
+    };
+  }
+
+  const listData = await listSubmissions();
   return {
     token: data.token,
-    driveFolderUrl: data.driveFolderUrl || '',
-    sheetUrl: data.sheetUrl || ''
+    ...listData
   };
 }
 
 export async function signOutAdmin() {
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
   sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  clearAudioBlobCache();
 
   if (getServiceMode() === 'google' && token) {
     try {
@@ -385,21 +497,32 @@ export async function listSubmissions() {
 
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
   const data = await callAppsScript({ action: 'list', token });
+  const status = {
+    submissionsOpen: data.submissionsOpen !== false,
+    closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
+  };
+  saveCachedFormStatus(status);
   return {
     submissions: data.submissions || [],
     driveFolderUrl: data.driveFolderUrl || '',
     sheetUrl: data.sheetUrl || '',
-    submissionsOpen: data.submissionsOpen !== false,
-    closedMessage: data.closedMessage || DEFAULT_CLOSED_MESSAGE
+    ...status
   };
 }
 
 export async function downloadSubmissionBlob(submission) {
+  const cacheKey = submission.file_id || submission.id;
+  const cached = getCachedAudioBlob(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   if (getServiceMode() === 'demo') {
     const record = await demoGetRecordById(submission.id);
     if (!record || !record.blob) {
       throw new Error('Áudio não encontrado no armazenamento local.');
     }
+    putCachedAudioBlob(cacheKey, record.blob);
     return record.blob;
   }
 
@@ -416,6 +539,7 @@ export async function downloadSubmissionBlob(submission) {
       `O download de "${submission.download_filename}" veio incompleto. Tente baixar novamente.`
     );
   }
+  putCachedAudioBlob(cacheKey, blob);
   return blob;
 }
 
@@ -459,6 +583,8 @@ export async function updateSubmissionFile(submission, { newBaseName, newLocatio
 }
 
 export async function deleteSubmission(submission) {
+  invalidateCachedAudioBlob(submission.file_id || submission.id);
+
   if (getServiceMode() === 'demo') {
     await demoDeleteRecord(submission.id);
     return;
