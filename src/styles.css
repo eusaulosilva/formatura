@@ -222,9 +222,9 @@ a:hover {
 
 .location-option {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 10px;
-  padding: 12px 15px;
+  padding: 13px 15px;
   border-radius: var(--radius-sm);
   border: 1px solid rgba(255, 255, 255, 0.13);
   background: var(--bg-input);
@@ -237,7 +237,7 @@ a:hover {
   text-align: left;
 }
 
-.location-option:hover {
+.location-option:hover:not(:disabled) {
   border-color: rgba(230, 184, 92, 0.45);
   color: var(--text-primary);
   background: rgba(230, 184, 92, 0.06);
@@ -250,26 +250,82 @@ a:hover {
   box-shadow: 0 0 0 3px rgba(230, 184, 92, 0.14);
 }
 
-.location-option.closed {
-  opacity: 0.55;
+.location-option.closed,
+.location-option:disabled {
+  opacity: 0.58;
   cursor: not-allowed;
-  border-color: rgba(248, 113, 113, 0.25);
+  background: rgba(248, 113, 113, 0.05);
+  border-color: rgba(248, 113, 113, 0.26);
 }
 
-.location-option-content {
+.location-card-body {
   display: flex;
   flex-direction: column;
+  gap: 6px;
+  width: 100%;
   min-width: 0;
 }
 
-.location-option-sub {
-  font-size: 0.72rem;
-  font-weight: 400;
-  color: var(--text-muted);
-  margin-top: 1px;
+.location-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.location-option.active .location-option-sub {
+.location-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.location-option.active .location-card-title {
+  color: var(--gold-bright);
+}
+
+.location-option.closed .location-card-title {
+  color: var(--text-secondary);
+}
+
+.location-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.location-status-badge.open {
+  background: var(--success-bg);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  color: var(--success);
+}
+
+.location-status-badge.closed {
+  background: var(--danger-bg);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+
+.location-option-sub {
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.location-option-sub strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.location-option.active .location-option-sub,
+.location-option.active .location-option-sub strong {
   color: #f3dc9e;
 }
 

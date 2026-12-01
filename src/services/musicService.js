@@ -87,8 +87,15 @@ export function getEffectiveDeadlineForLocation(settings, locationName) {
   return settings?.deadlineAt || '';
 }
 
+export function isLocationManuallyClosed(settings, locationName) {
+  const closedList = Array.isArray(settings?.closedLocations) ? settings.closedLocations : [];
+  const target = String(locationName || '').trim().toLowerCase();
+  return Boolean(target && closedList.some((c) => String(c || '').trim().toLowerCase() === target));
+}
+
 export function isLocationOpenAt(settings, locationName, nowMs = Date.now()) {
   if (!settings || settings.submissionsOpen === false) return false;
+  if (isLocationManuallyClosed(settings, locationName)) return false;
   const deadline = getEffectiveDeadlineForLocation(settings, locationName);
   if (!deadline) return true;
   const ms = new Date(deadline).getTime();
@@ -104,13 +111,14 @@ function normalizeSettingsPayload(raw = {}) {
     raw.locationDeadlines && typeof raw.locationDeadlines === 'object'
       ? raw.locationDeadlines
       : {};
+  const closedLocations = Array.isArray(raw.closedLocations) ? raw.closedLocations : [];
 
   const locations =
     Array.isArray(raw.locations) && raw.locations.length > 0
       ? raw.locations
       : APP_CONFIG.locations;
 
-  const base = { submissionsOpen, deadlineAt, locationDeadlines };
+  const base = { submissionsOpen, deadlineAt, locationDeadlines, closedLocations };
   const anyLocationOpen =
     submissionsOpen &&
     (locations.length === 0
@@ -130,6 +138,7 @@ function normalizeSettingsPayload(raw = {}) {
     submissionsOpen,
     deadlineAt,
     locationDeadlines,
+    closedLocations,
     effectiveOpen,
     closedMessage: String(raw.closedMessage || '').trim() || DEFAULT_CLOSED_MESSAGE,
     notifyEmail: String(raw.notifyEmail || '').trim(),
@@ -185,7 +194,18 @@ export async function getFormStatus() {
     return readDemoSettings();
   }
 
-  const data = await callAppsScript({ action: 'status' });
+  // Usa GET (doGet) como prioridade pois é mais leve e já retorna locationDeadlines;
+  // cai para POST action='status' como fallback.
+  let data;
+  try {
+    const res = await fetch(APP_CONFIG.appsScriptUrl, { method: 'GET' });
+    if (!res.ok) throw new Error('GET status failed');
+    data = await res.json();
+    if (!data?.ok) throw new Error('Invalid GET payload');
+  } catch {
+    data = await callAppsScript({ action: 'status' });
+  }
+
   const settings = normalizeSettingsPayload({
     eventName: data.eventName,
     eventSubtitle: data.eventSubtitle,
@@ -195,6 +215,7 @@ export async function getFormStatus() {
     effectiveOpen: data.submissionsOpen,
     deadlineAt: data.deadlineAt,
     locationDeadlines: data.locationDeadlines,
+    closedLocations: data.closedLocations,
     closedMessage: data.closedMessage
   });
   saveCachedPublicSettings(settings);
@@ -244,6 +265,7 @@ export async function saveAdminSettings(nextSettings) {
     locations: nextSettings.locations,
     deadlineAt: nextSettings.deadlineAt,
     locationDeadlines: nextSettings.locationDeadlines || {},
+    closedLocations: nextSettings.closedLocations || [],
     notifyEmail: nextSettings.notifyEmail,
     notifyOnUpload: Boolean(nextSettings.notifyOnUpload)
   });

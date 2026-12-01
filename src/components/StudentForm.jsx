@@ -10,6 +10,7 @@ import {
   FolderOpen,
   GraduationCap,
   Info,
+  Lock,
   MapPin,
   Music,
   Play,
@@ -58,6 +59,7 @@ export default function StudentForm({ onOpenAdmin }) {
     effectiveOpen: initialSettings ? initialSettings.effectiveOpen !== false : true,
     deadlineAt: initialSettings?.deadlineAt || '',
     locationDeadlines: initialSettings?.locationDeadlines || {},
+    closedLocations: initialSettings?.closedLocations || [],
     closedMessage:
       initialSettings?.closedMessage ||
       'O prazo para envio das músicas foi encerrado pela comissão de formatura.'
@@ -534,7 +536,7 @@ export default function StudentForm({ onOpenAdmin }) {
                   </div>
                 )}
 
-                {!isOpenNow ? (
+                {!siteSettings.submissionsOpen ? (
                   <div className="closed-state">
                     <div className="closed-icon">
                       <CalendarX2 size={34} />
@@ -612,7 +614,7 @@ export default function StudentForm({ onOpenAdmin }) {
                   </div>
                 ) : (
                   <form onSubmit={handleSubmit} noValidate>
-                    {/* Campo Local / Pasta */}
+                    {/* Campo Local / Pasta — sempre exibe a data de fechamento de cada local e desativa ao encerrar */}
                     <div className="field-group">
                       <label className="field-label" htmlFor="locationSelect">
                         <span>Local da formatura (Pasta)</span>
@@ -629,6 +631,7 @@ export default function StudentForm({ onOpenAdmin }) {
                             const isActive = location === loc;
                             const locOpen = isLocationOpenAt(siteSettings, loc, nowMs);
                             const locDl = getEffectiveDeadlineForLocation(siteSettings, loc);
+                            const locCd = locDl ? formatCountdownBR(locDl, nowMs) : null;
                             return (
                               <button
                                 key={loc}
@@ -643,18 +646,39 @@ export default function StudentForm({ onOpenAdmin }) {
                                   setErrorMsg('');
                                 }}
                               >
-                                <MapPin size={17} style={{ flexShrink: 0 }} />
-                                <div className="location-option-content">
-                                  <span>{loc}</span>
-                                  {!locOpen ? (
-                                    <span className="location-option-sub closed">
-                                      Prazo encerrado
+                                <div className="location-card-body">
+                                  <div className="location-card-top">
+                                    <span className="location-card-title">
+                                      {locOpen ? (
+                                        <MapPin size={16} style={{ flexShrink: 0 }} />
+                                      ) : (
+                                        <Lock size={15} style={{ flexShrink: 0 }} />
+                                      )}
+                                      <span>{loc}</span>
                                     </span>
-                                  ) : locDl ? (
-                                    <span className="location-option-sub">
-                                      até {formatDateBR(locDl)}
+                                    <span
+                                      className={`location-status-badge ${locOpen ? 'open' : 'closed'}`}
+                                    >
+                                      {locOpen ? 'Aberto' : 'Encerrado'}
                                     </span>
-                                  ) : null}
+                                  </div>
+
+                                  <div className={`location-option-sub ${!locOpen ? 'closed' : ''}`}>
+                                    {!locOpen ? (
+                                      locDl ? (
+                                        <>Encerrado em {formatDateBR(locDl)}</>
+                                      ) : (
+                                        <>Envios encerrados para este local</>
+                                      )
+                                    ) : locDl ? (
+                                      <>
+                                        Fechamento: <strong>{formatDateBR(locDl)}</strong>
+                                        {locCd && !locCd.expired ? ` (${locCd.text})` : ''}
+                                      </>
+                                    ) : (
+                                      <>Recebendo envios</>
+                                    )}
+                                  </div>
                                 </div>
                               </button>
                             );
@@ -679,10 +703,12 @@ export default function StudentForm({ onOpenAdmin }) {
                               <option key={loc} value={loc} disabled={!locOpen}>
                                 {loc}
                                 {!locOpen
-                                  ? ' (Prazo encerrado)'
+                                  ? locDl
+                                    ? ` — Encerrado em ${formatDateBR(locDl)}`
+                                    : ' — Prazo encerrado'
                                   : locDl
-                                    ? ` (até ${formatDateBR(locDl)})`
-                                    : ''}
+                                    ? ` — Fecha em ${formatDateBR(locDl)}`
+                                    : ' — Aberto'}
                               </option>
                             );
                           })}
@@ -690,7 +716,17 @@ export default function StudentForm({ onOpenAdmin }) {
                       )}
                     </div>
 
-                    {/* Nome completo */}
+                    {!isOpenNow ? (
+                      <div className="closed-state" style={{ paddingTop: 8 }}>
+                        <div className="closed-icon">
+                          <CalendarX2 size={32} />
+                        </div>
+                        <h2>Prazo de envio encerrado</h2>
+                        <p>{siteSettings.closedMessage}</p>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Nome completo */}
                     <div className="field-group">
                       <label className="field-label" htmlFor="studentName">
                         <span>Nome completo do formando</span>
@@ -933,6 +969,8 @@ export default function StudentForm({ onOpenAdmin }) {
                           levar alguns segundos.
                         </p>
                       </div>
+                    )}
+                      </>
                     )}
                   </form>
                 )}
