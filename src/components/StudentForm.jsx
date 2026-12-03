@@ -128,11 +128,24 @@ export default function StudentForm({ onOpenAdmin }) {
     Boolean(siteSettings.deadlineAt) ||
     Object.values(siteSettings.locationDeadlines || {}).some(Boolean);
 
+  // Relógio adaptativo: atualiza a cada 30s quando faltam horas/dias (economiza bateria/CPU)
+  // e a cada 1s apenas na hora final da contagem regressiva
   useEffect(() => {
     if (!hasAnyDeadline) return undefined;
-    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    const allDeadlines = [
+      siteSettings.deadlineAt,
+      ...Object.values(siteSettings.locationDeadlines || {})
+    ]
+      .map((d) => (d ? new Date(d).getTime() : NaN))
+      .filter((ms) => !Number.isNaN(ms) && ms > Date.now());
+
+    const nearestDiff =
+      allDeadlines.length > 0 ? Math.min(...allDeadlines) - Date.now() : Infinity;
+    const tickMs = nearestDiff <= 3600 * 1000 ? 1000 : 30000;
+
+    const interval = setInterval(() => setNowMs(Date.now()), tickMs);
     return () => clearInterval(interval);
-  }, [hasAnyDeadline]);
+  }, [hasAnyDeadline, siteSettings.deadlineAt, siteSettings.locationDeadlines]);
 
   useEffect(() => {
     return () => {

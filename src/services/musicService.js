@@ -349,6 +349,66 @@ async function callAppsScript(payload) {
   return data;
 }
 
+/**
+ * Upload binário direto para a URL Resumable da API do Google Drive (3x–5x mais rápido,
+ * sem Base64 e com barra de progresso real de megabytes enviados!).
+ */
+function uploadBinaryToDriveResumableUrl(uploadUrl, file, mimeType, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl, true);
+    xhr.setRequestHeader('Content-Type', mimeType);
+    xhr.timeout = 180000;
+
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable || event.total <= 0) return;
+      const ratio = Math.min(1, event.loaded / event.total);
+      const pct = 15 + ratio * 75; // 15% -> 90%
+      onProgress?.(
+        pct,
+        `Enviando áudio: ${formatBytes(event.loaded)} de ${formatBytes(event.total)}`,
+        'uploading'
+      );
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const parsed = JSON.parse(xhr.responseText);
+          if (parsed?.id) {
+            resolve(parsed);
+            return;
+          }
+        } catch {
+          // continua para erro abaixo
+        }
+      }
+      reject(new Error(`Falha no upload direto ao Drive (HTTP ${xhr.status}).`));
+    };
+
+    xhr.onerror = () => reject(new Error('Erro de rede no upload direto ao Drive.'));
+    xhr.ontimeout = () => reject(new Error('Tempo esgotado no upload direto ao Drive.'));
+    xhr.send(file);
+  });
+}
+
+/**
+ * Dispara backup imutável + aviso por e-mail em segundo plano (fire-and-forget),
+ * sem fazer o formando esperar após o arquivo principal já estar salvo!
+ */
+function triggerPostUploadTasksInBackground(postTaskTicket) {
+  if (!postTaskTicket) return;
+  fetch(APP_CONFIG.appsScriptUrl, {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      action: 'post_upload_tasks',
+      postTaskTicket
+    })
+  }).catch(() => {});
+}
+
 async function callAppsScriptUpload(payload, originalFileSize, onProgress) {
   let currentPercent = 28;
   const estimatedSeconds = Math.max(4, Math.min(25, Math.ceil(originalFileSize / (600 * 1024)) + 3));
@@ -537,21 +597,13 @@ export async function submitStudentSong({
     return submission;
   }
 
-  // MODO GOOGLE DRIVE + PLANILHA + BACKUP AUTOMÁTICO
-  onProgress?.(18, 'Preparando e validando assinatura do arquivo...', 'preparing');
-  const [sha256, fileBase64] = await Promise.all([
-    precomputedSha256 ? Promise.resolve(precomputedSha256) : computeFileSha256(file),
-    fileToBase64(file)
-  ]);
+  // MODO GOOGLE DRIVE + PLANILHA (TENTA UPLOAD BINÁRIO DIRETO RÁPIDO PRIMEIRO!)
+  onProgress?.(10, 'Iniciando envio rápido...', 'preparing');
+  const sha256 = precomputedSha256 || (await computeFileSha256(file));
 
-  onProgress?.(
-    28,
-    `Enviando áudio (${formatBytes(file.size)}) para a pasta "${cleanLocation}"...`,
-    'uploading'
-  );
-  const result = await callAppsScriptUpload(
-    {
-      action: 'upload',
+  try {
+    const initData = await callAppsScript({
+      action: 'init_upload',
       studentName: trimmedName,
       phone: trimmedPhone,
       location: cleanLocation,
@@ -563,14 +615,76 @@ export async function submitStudentSong({
       durationSeconds: Number(durationSeconds) || 0,
       durationFormatted: durationFormatted || '',
       startTime: cleanStartTime,
-      fileBase64
-    },
-    file.size,
-    onProgress
-  );
+      origin: window.location.origin
+    });
 
-  onProgress?.(100, 'Salvo e verificado com sucesso!', 'done');
-  return result.submission;
+    const driveFileJson = await uploadBinaryToDriveResumableUrl(
+      initData.uploadUrl,
+      file,
+      mimeType,
+      onProgress
+    );
+
+    onProgress?.(93, 'Confirmando registro na planilha...', 'processing');
+    const finalData = await callAppsScript({
+      action: 'finalize_upload',
+      uploadTicket: initData.uploadTicket,
+      fileId: driveFileJson.id
+    });
+
+    // Dispara backup e e-mail em segundo plano sem travar a tela de sucesso!
+    triggerPostUploadTasksInBackground(finalData.postTaskTicket);
+
+    onProgress?.(100, 'Salvo com sucesso!', 'done');
+    return finalData.submission;
+  } catch (directErr) {
+    // Se foi erro de regra de negócio (prazo encerrado, música duplicada, etc.), mostra direto ao aluno!
+    const msg = String(directErr?.message || '');
+    if (
+      msg.includes('Prazo') ||
+      msg.includes('prazo') ||
+      msg.includes('já foi enviada') ||
+      msg.includes('Local não autorizado') ||
+      msg.includes('Formato não permitido') ||
+      msg.includes('limite máximo')
+    ) {
+      throw directErr;
+    }
+
+    // Fallback automático para upload Base64 caso o Code.gs ainda não tenha sido atualizado
+    // ou caso alguma rede corporativa bloqueie PUT direto em googleapis.com
+    onProgress?.(22, 'Preparando envio alternativo seguro...', 'preparing');
+    const fileBase64 = await fileToBase64(file);
+
+    onProgress?.(
+      28,
+      `Enviando áudio (${formatBytes(file.size)}) para a pasta "${cleanLocation}"...`,
+      'uploading'
+    );
+    const fallbackResult = await callAppsScriptUpload(
+      {
+        action: 'upload',
+        studentName: trimmedName,
+        phone: trimmedPhone,
+        location: cleanLocation,
+        originalFilename: file.name,
+        mimeType,
+        fileSize: file.size,
+        expectedSize: file.size,
+        expectedSha256: sha256,
+        durationSeconds: Number(durationSeconds) || 0,
+        durationFormatted: durationFormatted || '',
+        startTime: cleanStartTime,
+        fileBase64
+      },
+      file.size,
+      onProgress
+    );
+
+    triggerPostUploadTasksInBackground(fallbackResult.postTaskTicket);
+    onProgress?.(100, 'Salvo e verificado com sucesso!', 'done');
+    return fallbackResult.submission;
+  }
 }
 
 /* ============================
