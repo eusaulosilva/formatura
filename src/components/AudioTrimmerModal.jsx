@@ -1,6 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Download, Pause, Play, Scissors, X } from 'lucide-react';
-import { downloadSubmissionBlob } from '../services/musicService.js';
+import {
+  AlertCircle,
+  CheckCircle2,
+  CloudUpload,
+  Download,
+  Pause,
+  Play,
+  Scissors,
+  Volume2,
+  X
+} from 'lucide-react';
+import { downloadSubmissionBlob, saveTrimmedAudioToDrive } from '../services/musicService.js';
 import {
   decodeAudioBlob,
   extractWaveformPeaks,
@@ -25,9 +35,10 @@ function triggerDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-export default function AudioTrimmerModal({ submission, onClose }) {
+export default function AudioTrimmerModal({ submission, onClose, onSavedToDrive }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [duration, setDuration] = useState(0);
   const [peaks, setPeaks] = useState([]);
 
@@ -35,10 +46,13 @@ export default function AudioTrimmerModal({ submission, onClose }) {
   const [endSec, setEndSec] = useState(0);
   const [fadeIn, setFadeIn] = useState(true);
   const [fadeOut, setFadeOut] = useState(true);
+  const [normalizeVol, setNormalizeVol] = useState(true);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [playheadSec, setPlayheadSec] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [savingDrive, setSavingDrive] = useState(false);
+  const [driveProgress, setDriveProgress] = useState({ percent: 0, label: '' });
 
   const audioBufferRef = useRef(null);
   const audioElRef = useRef(null);
@@ -179,23 +193,57 @@ export default function AudioTrimmerModal({ submission, onClose }) {
     }
   }
 
+  function buildCurrentTrimmedWav() {
+    return trimAudioBufferToWavBlob(audioBufferRef.current, {
+      startSec,
+      endSec,
+      fadeInSec: fadeIn ? 0.5 : 0,
+      fadeOutSec: fadeOut ? 2.0 : 0,
+      normalize: normalizeVol
+    });
+  }
+
   function handleExportCut() {
     if (!audioBufferRef.current) return;
     setExporting(true);
     setError('');
+    setSuccessMsg('');
     try {
-      const wavBlob = trimAudioBufferToWavBlob(audioBufferRef.current, {
-        startSec,
-        endSec,
-        fadeInSec: fadeIn ? 0.5 : 0,
-        fadeOutSec: fadeOut ? 2.0 : 0
-      });
+      const wavBlob = buildCurrentTrimmedWav();
       const baseName = stripFileExtension(submission.download_filename);
       triggerDownload(wavBlob, `${baseName}.wav`);
     } catch (err) {
       setError(err?.message || 'Erro ao gerar áudio cortado.');
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function handleSaveCutToDrive() {
+    if (!audioBufferRef.current) return;
+    setSavingDrive(true);
+    setError('');
+    setSuccessMsg('');
+    setDriveProgress({ percent: 8, label: 'Gerando áudio cortado e normalizado...' });
+
+    try {
+      const wavBlob = buildCurrentTrimmedWav();
+      const cutDurationStr = formatDuration(Math.max(1, endSec - startSec));
+      const updated = await saveTrimmedAudioToDrive(
+        submission,
+        wavBlob,
+        cutDurationStr,
+        (percent, label) => setDriveProgress({ percent, label: label || 'Salvando no Drive...' })
+      );
+      onSavedToDrive?.(updated);
+      setSuccessMsg(
+        `Versão cortada salva na pasta "${updated.location}" (${updated.download_filename}) e marcada como conferida! O arquivo original continua guardado em _BACKUP_IMUTAVEL.`
+      );
+    } catch (err) {
+      setError(err?.message || 'Erro ao salvar corte no Google Drive.');
+    } finally {
+      setSavingDrive(false);
+      setDriveProgress({ percent: 0, label: '' });
     }
   }
 
@@ -238,6 +286,13 @@ export default function AudioTrimmerModal({ submission, onClose }) {
           <div className="alert alert-error" role="alert">
             <AlertCircle size={18} style={{ flexShrink: 0 }} />
             <span>{error}</span>
+          </div>
+        )}
+
+        {successMsg && (
+          <div className="alert alert-success" role="status">
+            <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
+            <span>{successMsg}</span>
           </div>
         )}
 
@@ -360,7 +415,7 @@ export default function AudioTrimmerModal({ submission, onClose }) {
               </button>
             </div>
 
-            {/* Fades suaves */}
+            {/* Fades suaves e Normalização de Volume */}
             <div className="trimmer-fades">
               <label className="checkbox-row">
                 <input
@@ -378,30 +433,74 @@ export default function AudioTrimmerModal({ submission, onClose }) {
                 />
                 <span>Fade Out suave (2s no final)</span>
               </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={normalizeVol}
+                  onChange={(e) => setNormalizeVol(e.target.checked)}
+                />
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Volume2 size={14} style={{ color: 'var(--gold-bright)' }} />
+                  Nivelar volume automaticamente (-1 dB ideal)
+                </span>
+              </label>
             </div>
 
+            {savingDrive && (
+              <div className="progress-wrapper" style={{ marginTop: 12 }}>
+                <div className="progress-header">
+                  <span>{driveProgress.label}</span>
+                  <span>{Math.round(driveProgress.percent)}%</span>
+                </div>
+                <div className="progress-track">
+                  <div
+                    className="progress-bar"
+                    style={{ width: `${Math.min(100, Math.max(5, driveProgress.percent))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="modal-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={togglePreview}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={togglePreview}
+                disabled={savingDrive}
+              >
                 {isPlaying ? <Pause size={15} /> : <Play size={15} />}
                 <span>{isPlaying ? 'Pausar prévia' : 'Ouvir trecho cortado'}</span>
               </button>
 
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onClose}
+                  disabled={savingDrive}
+                >
                   Fechar
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={exporting || trimmedDuration < 0.5}
+                  className="btn btn-secondary btn-sm"
+                  disabled={exporting || savingDrive || trimmedDuration < 0.5}
                   onClick={handleExportCut}
                 >
                   <Download size={15} />
                   <span>
-                    {exporting
-                      ? 'Cortando...'
-                      : `Baixar cortada (.wav • ~${formatBytes(estimatedWavBytes)})`}
+                    {exporting ? 'Cortando...' : `Baixar no PC (~${formatBytes(estimatedWavBytes)})`}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingDrive || exporting || trimmedDuration < 0.5}
+                  onClick={handleSaveCutToDrive}
+                  title="Substitui o arquivo da pasta pela versão já cortada (mantendo o original no _BACKUP_IMUTAVEL)"
+                >
+                  <CloudUpload size={15} />
+                  <span>{savingDrive ? 'Salvando no Drive...' : 'Salvar corte no Drive'}</span>
                 </button>
               </div>
             </div>

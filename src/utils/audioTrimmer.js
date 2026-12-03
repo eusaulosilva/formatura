@@ -60,6 +60,23 @@ export function encodePcmWav(channels, sampleRate, options = {}) {
     Math.floor(numFrames / 2)
   );
 
+  // Normalização automática de pico para -1.0 dBFS (0.891) quando solicitada
+  let normGain = 1;
+  if (options.normalize && numFrames > 0) {
+    let maxPeak = 0;
+    const step = Math.max(1, Math.floor(numFrames / 120000));
+    for (let ch = 0; ch < numChannels; ch += 1) {
+      const data = channels[ch];
+      for (let i = 0; i < numFrames; i += step) {
+        const abs = Math.abs(data[i]);
+        if (abs > maxPeak) maxPeak = abs;
+      }
+    }
+    if (maxPeak > 0.005) {
+      normGain = Math.min(4.0, 0.891 / maxPeak);
+    }
+  }
+
   const bytesPerSample = 2; // 16-bit PCM
   const blockAlign = numChannels * bytesPerSample;
   const byteRate = sampleRate * blockAlign;
@@ -89,7 +106,7 @@ export function encodePcmWav(channels, sampleRate, options = {}) {
 
   let offset = 44;
   for (let i = 0; i < numFrames; i += 1) {
-    let gain = 1;
+    let gain = normGain;
     if (fadeInFrames > 0 && i < fadeInFrames) {
       gain *= i / fadeInFrames;
     }
@@ -115,7 +132,7 @@ export function encodePcmWav(channels, sampleRate, options = {}) {
  */
 export function trimAudioBufferToWavBlob(
   audioBuffer,
-  { startSec = 0, endSec, fadeInSec = 0.3, fadeOutSec = 0 } = {}
+  { startSec = 0, endSec, fadeInSec = 0.3, fadeOutSec = 0, normalize = true } = {}
 ) {
   const sampleRate = audioBuffer.sampleRate;
   const totalDuration = audioBuffer.duration;
@@ -133,7 +150,7 @@ export function trimAudioBufferToWavBlob(
     channels.push(audioBuffer.getChannelData(ch).subarray(startFrame, endFrame));
   }
 
-  const wavBuffer = encodePcmWav(channels, sampleRate, { fadeInSec, fadeOutSec });
+  const wavBuffer = encodePcmWav(channels, sampleRate, { fadeInSec, fadeOutSec, normalize });
   return new Blob([wavBuffer], { type: 'audio/wav' });
 }
 

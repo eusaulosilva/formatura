@@ -14,10 +14,21 @@ import {
   fileToBase64,
   formatBytes,
   getFileExtension,
+  normalizeSongTitleForComparison,
   resolveAudioMimeType,
   sanitizeFolderName,
+  stripFileExtension,
   validateAudioFile
 } from '../utils/audioUtils.js';
+import {
+  clearAllOfflineAudioBlobs,
+  deleteOfflineAudioBlob,
+  getOfflineAudioBlob,
+  listOfflineCachedKeys,
+  readOfflineSubmissionsSnapshot,
+  saveOfflineAudioBlob,
+  saveOfflineSubmissionsSnapshot
+} from '../utils/offlineAudioCache.js';
 
 const DEMO_DB_NAME = 'formatura_drive_demo_v2';
 const DEMO_STORE_NAME = 'submissions';
@@ -142,7 +153,11 @@ function normalizeSettingsPayload(raw = {}) {
     effectiveOpen,
     closedMessage: String(raw.closedMessage || '').trim() || DEFAULT_CLOSED_MESSAGE,
     notifyEmail: String(raw.notifyEmail || '').trim(),
-    notifyOnUpload: Boolean(raw.notifyOnUpload)
+    notifyOnUpload: Boolean(raw.notifyOnUpload),
+    expectedStudents:
+      raw.expectedStudents && typeof raw.expectedStudents === 'object'
+        ? raw.expectedStudents
+        : {}
   };
 }
 
@@ -182,7 +197,7 @@ export function getCachedFormStatus() {
 
 function saveCachedPublicSettings(settings) {
   try {
-    const { notifyEmail, notifyOnUpload, ...pub } = settings;
+    const { notifyEmail, notifyOnUpload, expectedStudents, ...pub } = settings;
     sessionStorage.setItem(PUBLIC_SETTINGS_CACHE_KEY, JSON.stringify(pub));
   } catch {
     // ignora storage bloqueado
@@ -267,10 +282,25 @@ export async function saveAdminSettings(nextSettings) {
     locationDeadlines: nextSettings.locationDeadlines || {},
     closedLocations: nextSettings.closedLocations || [],
     notifyEmail: nextSettings.notifyEmail,
-    notifyOnUpload: Boolean(nextSettings.notifyOnUpload)
+    notifyOnUpload: Boolean(nextSettings.notifyOnUpload),
+    ...(nextSettings.expectedStudents ? { expectedStudents: nextSettings.expectedStudents } : {})
   });
   const settings = normalizeSettingsPayload(data.settings || nextSettings);
   saveCachedPublicSettings(settings);
+  return settings;
+}
+
+export async function saveExpectedStudentsMap(expectedStudents) {
+  if (getServiceMode() === 'demo') {
+    return writeDemoSettings({ expectedStudents });
+  }
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  const data = await callAppsScript({
+    action: 'save_expected_students',
+    token,
+    expectedStudents
+  });
+  const settings = normalizeSettingsPayload(data.settings || { expectedStudents });
   return settings;
 }
 
@@ -298,10 +328,12 @@ export async function checkProtocolStatus(query) {
         return protoHit || phoneHit;
       })
       .map((item) => ({
+        id: item.id,
         protocol: buildProtocolCode(item.id),
         student_name: item.student_name,
         location: item.location,
         download_filename: item.download_filename,
+        original_filename: item.original_filename,
         duration_formatted: item.duration_formatted,
         start_time: item.start_time,
         reviewed: Boolean(item.reviewed),
@@ -504,8 +536,56 @@ async function demoDeleteRecord(id) {
 }
 
 /* ============================
- * ENVIO PÚBLICO DO FORMANDO
+ * ENVIO E AUTOATENDIMENTO DO FORMANDO
  * ============================ */
+function parseClassDuplicateError(err) {
+  const msg = String(err?.message || '');
+  if (!msg.startsWith('CLASS_DUPLICATE:')) return null;
+  const raw = msg.slice('CLASS_DUPLICATE:'.length);
+  const [matchedStudent, matchedSong] = raw.split('||');
+  const structured = new Error(
+    `Outro formando deste local (${matchedStudent || 'colega da turma'}) já enviou esta mesma música (${matchedSong || 'arquivo igual'}).`
+  );
+  structured.code = 'CLASS_DUPLICATE';
+  structured.matchedStudent = matchedStudent || 'Colega da turma';
+  structured.matchedSong = matchedSong || '';
+  return structured;
+}
+
+function isBusinessRuleErrorMessage(msg) {
+  return (
+    msg.startsWith('CLASS_DUPLICATE:') ||
+    msg.includes('Prazo') ||
+    msg.includes('prazo') ||
+    msg.includes('já foi enviada') ||
+    msg.includes('Local não autorizado') ||
+    msg.includes('Formato não permitido') ||
+    msg.includes('limite máximo') ||
+    msg.includes('não confere') ||
+    msg.includes('não encontrado')
+  );
+}
+
+function findDemoClassmateDuplicate(records, cleanLocation, trimmedName, sha256, originalName, ignoreId = '') {
+  const targetNorm = normalizeSongTitleForComparison(originalName);
+  for (const r of records) {
+    if (ignoreId && r.id === ignoreId) continue;
+    if (r.location.toLowerCase() !== cleanLocation.toLowerCase()) continue;
+    if (r.student_name.trim().toLowerCase() === trimmedName.toLowerCase()) continue;
+
+    if (sha256 && r.sha256 && r.sha256 === sha256) {
+      return { matchedStudent: r.student_name, matchedSong: r.original_filename || r.download_filename };
+    }
+    if (targetNorm.length >= 6) {
+      const rowNorm = normalizeSongTitleForComparison(r.original_filename);
+      if (rowNorm.length >= 6 && rowNorm === targetNorm) {
+        return { matchedStudent: r.student_name, matchedSong: r.original_filename };
+      }
+    }
+  }
+  return null;
+}
+
 export async function submitStudentSong({
   studentName,
   phone,
@@ -515,6 +595,7 @@ export async function submitStudentSong({
   durationFormatted,
   startTime,
   precomputedSha256,
+  confirmClassDuplicate = false,
   onProgress
 }) {
   const validation = validateAudioFile(file, APP_CONFIG);
@@ -561,6 +642,25 @@ export async function submitStudentSong({
       throw new Error(
         `Esta mesma música já foi enviada anteriormente para "${trimmedName}" na pasta ${cleanLocation} (${duplicate.download_filename}).`
       );
+    }
+
+    if (!confirmClassDuplicate) {
+      const classDup = findDemoClassmateDuplicate(
+        existing,
+        cleanLocation,
+        trimmedName,
+        sha256,
+        file.name
+      );
+      if (classDup) {
+        const dupErr = new Error(
+          `Outro formando de ${cleanLocation} (${classDup.matchedStudent}) já enviou esta mesma música (${classDup.matchedSong}).`
+        );
+        dupErr.code = 'CLASS_DUPLICATE';
+        dupErr.matchedStudent = classDup.matchedStudent;
+        dupErr.matchedSong = classDup.matchedSong;
+        throw dupErr;
+      }
     }
 
     const sameFolderNames = existing
@@ -615,6 +715,7 @@ export async function submitStudentSong({
       durationSeconds: Number(durationSeconds) || 0,
       durationFormatted: durationFormatted || '',
       startTime: cleanStartTime,
+      confirmClassDuplicate: Boolean(confirmClassDuplicate),
       origin: window.location.origin
     });
 
@@ -632,27 +733,19 @@ export async function submitStudentSong({
       fileId: driveFileJson.id
     });
 
-    // Dispara backup e e-mail em segundo plano sem travar a tela de sucesso!
     triggerPostUploadTasksInBackground(finalData.postTaskTicket);
 
     onProgress?.(100, 'Salvo com sucesso!', 'done');
     return finalData.submission;
   } catch (directErr) {
-    // Se foi erro de regra de negócio (prazo encerrado, música duplicada, etc.), mostra direto ao aluno!
+    const parsedDup = parseClassDuplicateError(directErr);
+    if (parsedDup) throw parsedDup;
+
     const msg = String(directErr?.message || '');
-    if (
-      msg.includes('Prazo') ||
-      msg.includes('prazo') ||
-      msg.includes('já foi enviada') ||
-      msg.includes('Local não autorizado') ||
-      msg.includes('Formato não permitido') ||
-      msg.includes('limite máximo')
-    ) {
+    if (isBusinessRuleErrorMessage(msg)) {
       throw directErr;
     }
 
-    // Fallback automático para upload Base64 caso o Code.gs ainda não tenha sido atualizado
-    // ou caso alguma rede corporativa bloqueie PUT direto em googleapis.com
     onProgress?.(22, 'Preparando envio alternativo seguro...', 'preparing');
     const fileBase64 = await fileToBase64(file);
 
@@ -661,29 +754,239 @@ export async function submitStudentSong({
       `Enviando áudio (${formatBytes(file.size)}) para a pasta "${cleanLocation}"...`,
       'uploading'
     );
-    const fallbackResult = await callAppsScriptUpload(
-      {
-        action: 'upload',
-        studentName: trimmedName,
-        phone: trimmedPhone,
-        location: cleanLocation,
-        originalFilename: file.name,
-        mimeType,
-        fileSize: file.size,
-        expectedSize: file.size,
-        expectedSha256: sha256,
-        durationSeconds: Number(durationSeconds) || 0,
-        durationFormatted: durationFormatted || '',
-        startTime: cleanStartTime,
-        fileBase64
-      },
-      file.size,
+    try {
+      const fallbackResult = await callAppsScriptUpload(
+        {
+          action: 'upload',
+          studentName: trimmedName,
+          phone: trimmedPhone,
+          location: cleanLocation,
+          originalFilename: file.name,
+          mimeType,
+          fileSize: file.size,
+          expectedSize: file.size,
+          expectedSha256: sha256,
+          durationSeconds: Number(durationSeconds) || 0,
+          durationFormatted: durationFormatted || '',
+          startTime: cleanStartTime,
+          confirmClassDuplicate: Boolean(confirmClassDuplicate),
+          fileBase64
+        },
+        file.size,
+        onProgress
+      );
+
+      triggerPostUploadTasksInBackground(fallbackResult.postTaskTicket);
+      onProgress?.(100, 'Salvo e verificado com sucesso!', 'done');
+      return fallbackResult.submission;
+    } catch (fbErr) {
+      const fbDup = parseClassDuplicateError(fbErr);
+      if (fbDup) throw fbDup;
+      throw fbErr;
+    }
+  }
+}
+
+export async function updateStudentStartTime({ id, protocol, phone, startTime }) {
+  const cleanPhone = String(phone || '').trim();
+  const cleanStart = String(startTime || '').trim();
+
+  if (getServiceMode() === 'demo') {
+    const records = await demoGetAllRecords();
+    const digits = cleanPhone.replace(/\D/g, '');
+    const protoClean = String(protocol || id || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const match = records.find((r) => {
+      const rProto = buildProtocolCode(r.id).replace('#', '');
+      return r.id === id || (protoClean.length >= 6 && rProto === protoClean.slice(0, 8));
+    });
+    if (!match) throw new Error('Protocolo não encontrado.');
+    const rDigits = String(match.phone || '').replace(/\D/g, '');
+    if (rDigits !== digits && `55${rDigits}` !== digits && rDigits !== `55${digits}`) {
+      throw new Error('O telefone informado não confere com o cadastrado neste protocolo.');
+    }
+    const demoSettings = readDemoSettings();
+    if (!isLocationOpenAt(demoSettings, match.location)) {
+      throw new Error(`O prazo para alterações em ${match.location} já foi encerrado.`);
+    }
+    match.start_time = cleanStart;
+    match.reviewed = false;
+    await demoPutRecord(match);
+    const { blob, ...sub } = match;
+    return sub;
+  }
+
+  const data = await callAppsScript({
+    action: 'student_update_start',
+    id: id || '',
+    protocol: protocol || '',
+    phone: cleanPhone,
+    startTime: cleanStart
+  });
+  return data.submission;
+}
+
+export async function replaceStudentSong({
+  id,
+  protocol,
+  phone,
+  file,
+  durationSeconds,
+  durationFormatted,
+  startTime,
+  precomputedSha256,
+  confirmClassDuplicate = false,
+  onProgress
+}) {
+  const validation = validateAudioFile(file, APP_CONFIG);
+  if (!validation.valid) throw new Error(validation.error);
+
+  const cleanPhone = String(phone || '').trim();
+  const cleanStart = String(startTime || '').trim();
+  const mimeType = resolveAudioMimeType(file);
+  const ext = validation.extension;
+
+  if (getServiceMode() === 'demo') {
+    const records = await demoGetAllRecords();
+    const digits = cleanPhone.replace(/\D/g, '');
+    const protoClean = String(protocol || id || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const match = records.find((r) => {
+      const rProto = buildProtocolCode(r.id).replace('#', '');
+      return r.id === id || (protoClean.length >= 6 && rProto === protoClean.slice(0, 8));
+    });
+    if (!match) throw new Error('Protocolo não encontrado.');
+    const rDigits = String(match.phone || '').replace(/\D/g, '');
+    if (rDigits !== digits && `55${rDigits}` !== digits && rDigits !== `55${digits}`) {
+      throw new Error('O telefone informado não confere com o cadastrado neste protocolo.');
+    }
+    const demoSettings = readDemoSettings();
+    if (!isLocationOpenAt(demoSettings, match.location)) {
+      throw new Error(`O prazo para alterações em ${match.location} já foi encerrado.`);
+    }
+
+    const sha256 = precomputedSha256 || (await computeFileSha256(file));
+    if (!confirmClassDuplicate) {
+      const classDup = findDemoClassmateDuplicate(
+        records,
+        match.location,
+        match.student_name,
+        sha256,
+        file.name,
+        match.id
+      );
+      if (classDup) {
+        const dupErr = new Error(
+          `Outro formando de ${match.location} (${classDup.matchedStudent}) já enviou esta mesma música (${classDup.matchedSong}).`
+        );
+        dupErr.code = 'CLASS_DUPLICATE';
+        dupErr.matchedStudent = classDup.matchedStudent;
+        dupErr.matchedSong = classDup.matchedSong;
+        throw dupErr;
+      }
+    }
+
+    const otherNames = records
+      .filter((r) => r.id !== match.id && r.location.toLowerCase() === match.location.toLowerCase())
+      .map((r) => r.download_filename);
+    const updatedName = buildUniqueDownloadFilename(
+      stripFileExtension(match.download_filename || match.student_name),
+      ext,
+      otherNames
+    );
+
+    invalidateCachedAudioBlob(match.file_id || match.id);
+    await deleteOfflineAudioBlob(match.file_id || match.id);
+
+    match.original_filename = file.name;
+    match.download_filename = updatedName;
+    match.file_size = file.size;
+    match.mime_type = mimeType;
+    match.duration_formatted = durationFormatted || '—';
+    match.start_time = cleanStart;
+    match.sha256 = sha256;
+    match.reviewed = false;
+    match.created_at = new Date().toISOString();
+    match.blob = file;
+
+    await demoPutRecord(match);
+    onProgress?.(100, 'Música substituída com sucesso!', 'done');
+    const { blob, ...sub } = match;
+    return sub;
+  }
+
+  onProgress?.(10, 'Validando protocolo e iniciando substituição...', 'preparing');
+  const sha256 = precomputedSha256 || (await computeFileSha256(file));
+
+  try {
+    const initData = await callAppsScript({
+      action: 'init_student_replace',
+      id: id || '',
+      protocol: protocol || '',
+      phone: cleanPhone,
+      originalFilename: file.name,
+      mimeType,
+      fileSize: file.size,
+      expectedSize: file.size,
+      expectedSha256: sha256,
+      durationSeconds: Number(durationSeconds) || 0,
+      durationFormatted: durationFormatted || '',
+      startTime: cleanStart,
+      confirmClassDuplicate: Boolean(confirmClassDuplicate),
+      origin: window.location.origin
+    });
+
+    const driveFileJson = await uploadBinaryToDriveResumableUrl(
+      initData.uploadUrl,
+      file,
+      mimeType,
       onProgress
     );
 
-    triggerPostUploadTasksInBackground(fallbackResult.postTaskTicket);
-    onProgress?.(100, 'Salvo e verificado com sucesso!', 'done');
-    return fallbackResult.submission;
+    onProgress?.(93, 'Atualizando cadastro na planilha...', 'processing');
+    const finalData = await callAppsScript({
+      action: 'finalize_student_replace',
+      replaceTicket: initData.replaceTicket,
+      fileId: driveFileJson.id
+    });
+
+    triggerPostUploadTasksInBackground(finalData.postTaskTicket);
+    onProgress?.(100, 'Substituída com sucesso!', 'done');
+    return finalData.submission;
+  } catch (directErr) {
+    const parsedDup = parseClassDuplicateError(directErr);
+    if (parsedDup) throw parsedDup;
+    const msg = String(directErr?.message || '');
+    if (isBusinessRuleErrorMessage(msg)) throw directErr;
+
+    onProgress?.(24, 'Enviando substituição segura...', 'uploading');
+    const fileBase64 = await fileToBase64(file);
+    try {
+      const fb = await callAppsScriptUpload(
+        {
+          action: 'student_replace_upload',
+          id: id || '',
+          protocol: protocol || '',
+          phone: cleanPhone,
+          originalFilename: file.name,
+          mimeType,
+          fileSize: file.size,
+          expectedSize: file.size,
+          expectedSha256: sha256,
+          durationFormatted: durationFormatted || '',
+          startTime: cleanStart,
+          confirmClassDuplicate: Boolean(confirmClassDuplicate),
+          fileBase64
+        },
+        file.size,
+        onProgress
+      );
+      triggerPostUploadTasksInBackground(fb.postTaskTicket);
+      onProgress?.(100, 'Substituída com sucesso!', 'done');
+      return fb.submission;
+    } catch (fbErr) {
+      const fbDup = parseClassDuplicateError(fbErr);
+      if (fbDup) throw fbDup;
+      throw fbErr;
+    }
   }
 }
 
@@ -709,14 +1012,31 @@ export async function restoreAdminSessionAndList() {
       }
     );
     saveCachedPublicSettings(settings);
-    return {
+    const result = {
       token,
       submissions: data.submissions || [],
       driveFolderUrl: data.driveFolderUrl || '',
       sheetUrl: data.sheetUrl || '',
       settings
     };
-  } catch {
+    saveOfflineSubmissionsSnapshot(result);
+    return result;
+  } catch (err) {
+    // Se estiver sem internet no salão de eventos mas houver snapshot offline salvo, restaura a sessão offline!
+    const isAuthError = String(err?.message || '').includes('Sessão');
+    if (!isAuthError) {
+      const snap = readOfflineSubmissionsSnapshot();
+      if (snap) {
+        return {
+          token,
+          submissions: snap.submissions,
+          driveFolderUrl: snap.driveFolderUrl || '',
+          sheetUrl: snap.sheetUrl || '',
+          settings: normalizeSettingsPayload(snap.settings || {}),
+          offlineFallback: true
+        };
+      }
+    }
     sessionStorage.removeItem(SESSION_TOKEN_KEY);
     return null;
   }
@@ -745,13 +1065,15 @@ export async function signInAdmin(password) {
       }
     );
     saveCachedPublicSettings(settings);
-    return {
+    const result = {
       token: data.token,
       submissions: data.submissions,
       driveFolderUrl: data.driveFolderUrl || '',
       sheetUrl: data.sheetUrl || '',
       settings
     };
+    saveOfflineSubmissionsSnapshot(result);
+    return result;
   }
 
   const listData = await listSubmissions();
@@ -791,21 +1113,40 @@ export async function listSubmissions() {
   }
 
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
-  const data = await callAppsScript({ action: 'list', token });
-  const settings = normalizeSettingsPayload(
-    data.settings || {
-      submissionsOpen: data.submissionsOpen,
-      effectiveOpen: data.effectiveOpen,
-      closedMessage: data.closedMessage
+  try {
+    const data = await callAppsScript({ action: 'list', token });
+    const settings = normalizeSettingsPayload(
+      data.settings || {
+        submissionsOpen: data.submissionsOpen,
+        effectiveOpen: data.effectiveOpen,
+        closedMessage: data.closedMessage
+      }
+    );
+    saveCachedPublicSettings(settings);
+    const result = {
+      submissions: data.submissions || [],
+      driveFolderUrl: data.driveFolderUrl || '',
+      sheetUrl: data.sheetUrl || '',
+      settings
+    };
+    saveOfflineSubmissionsSnapshot(result);
+    return result;
+  } catch (err) {
+    const isAuthError = String(err?.message || '').includes('Sessão');
+    if (!isAuthError) {
+      const snap = readOfflineSubmissionsSnapshot();
+      if (snap) {
+        return {
+          submissions: snap.submissions,
+          driveFolderUrl: snap.driveFolderUrl || '',
+          sheetUrl: snap.sheetUrl || '',
+          settings: normalizeSettingsPayload(snap.settings || {}),
+          offlineFallback: true
+        };
+      }
     }
-  );
-  saveCachedPublicSettings(settings);
-  return {
-    submissions: data.submissions || [],
-    driveFolderUrl: data.driveFolderUrl || '',
-    sheetUrl: data.sheetUrl || '',
-    settings
-  };
+    throw err;
+  }
 }
 
 export async function downloadSubmissionBlob(submission) {
@@ -815,12 +1156,23 @@ export async function downloadSubmissionBlob(submission) {
     return cached;
   }
 
+  // Verifica cache permanente em IndexedDB (funciona 100% sem internet no salão!)
+  const offlineBlob = await getOfflineAudioBlob(cacheKey);
+  if (offlineBlob) {
+    putCachedAudioBlob(cacheKey, offlineBlob);
+    return offlineBlob;
+  }
+
   if (getServiceMode() === 'demo') {
     const record = await demoGetRecordById(submission.id);
     if (!record || !record.blob) {
       throw new Error('Áudio não encontrado no armazenamento local.');
     }
     putCachedAudioBlob(cacheKey, record.blob);
+    await saveOfflineAudioBlob(cacheKey, record.blob, {
+      studentName: submission.student_name,
+      location: submission.location
+    });
     return record.blob;
   }
 
@@ -838,8 +1190,14 @@ export async function downloadSubmissionBlob(submission) {
     );
   }
   putCachedAudioBlob(cacheKey, blob);
+  await saveOfflineAudioBlob(cacheKey, blob, {
+    studentName: submission.student_name,
+    location: submission.location
+  });
   return blob;
 }
+
+export { clearAllOfflineAudioBlobs, listOfflineCachedKeys };
 
 export async function updateSubmissionFile(submission, { newBaseName, newLocation }) {
   const ext =
@@ -901,7 +1259,9 @@ export async function toggleSubmissionReviewed(submission, reviewed) {
 }
 
 export async function deleteSubmission(submission) {
-  invalidateCachedAudioBlob(submission.file_id || submission.id);
+  const key = submission.file_id || submission.id;
+  invalidateCachedAudioBlob(key);
+  await deleteOfflineAudioBlob(key);
 
   if (getServiceMode() === 'demo') {
     await demoDeleteRecord(submission.id);
@@ -914,4 +1274,107 @@ export async function deleteSubmission(submission) {
     token,
     id: submission.id
   });
+}
+
+export async function saveTrimmedAudioToDrive(submission, wavBlob, durationFormatted, onProgress) {
+  const oldKey = submission.file_id || submission.id;
+  const baseName = stripFileExtension(submission.download_filename || submission.student_name);
+  const targetFilename = `${baseName}.wav`;
+
+  if (getServiceMode() === 'demo') {
+    const current = await demoGetRecordById(submission.id);
+    if (!current) throw new Error('Registro não encontrado.');
+    const sha256 = await computeFileSha256(wavBlob);
+    invalidateCachedAudioBlob(oldKey);
+    await deleteOfflineAudioBlob(oldKey);
+
+    current.download_filename = targetFilename;
+    current.file_size = wavBlob.size;
+    current.mime_type = 'audio/wav';
+    current.duration_formatted = durationFormatted || current.duration_formatted;
+    current.start_time = '';
+    current.reviewed = true;
+    current.sha256 = sha256;
+    current.blob = wavBlob;
+    await demoPutRecord(current);
+
+    putCachedAudioBlob(current.file_id || current.id, wavBlob);
+    await saveOfflineAudioBlob(current.file_id || current.id, wavBlob, {
+      studentName: current.student_name,
+      location: current.location
+    });
+    onProgress?.(100, 'Versão cortada salva!', 'done');
+    const { blob, ...meta } = current;
+    return meta;
+  }
+
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  onProgress?.(10, 'Preparando envio da versão cortada ao Google Drive...', 'preparing');
+  const sha256 = await computeFileSha256(wavBlob);
+
+  let updatedSubmission;
+  try {
+    const initData = await callAppsScript({
+      action: 'init_admin_replace_audio',
+      token,
+      id: submission.id,
+      filename: targetFilename,
+      mimeType: 'audio/wav',
+      fileSize: wavBlob.size,
+      expectedSize: wavBlob.size,
+      expectedSha256: sha256,
+      durationFormatted: durationFormatted || '',
+      origin: window.location.origin
+    });
+
+    const driveJson = await uploadBinaryToDriveResumableUrl(
+      initData.uploadUrl,
+      wavBlob,
+      'audio/wav',
+      onProgress
+    );
+
+    onProgress?.(94, 'Atualizando planilha e conferência...', 'processing');
+    const finalData = await callAppsScript({
+      action: 'finalize_admin_replace_audio',
+      token,
+      adminTicket: initData.adminTicket,
+      fileId: driveJson.id
+    });
+    updatedSubmission = finalData.submission;
+  } catch (directErr) {
+    if (String(directErr?.message || '').includes('Sessão')) throw directErr;
+    if (wavBlob.size > 32 * 1024 * 1024) {
+      throw new Error(
+        `Falha no upload direto (${directErr?.message || 'erro'}). Atualize o Code.gs no Google Apps Script para salvar arquivos WAV grandes.`
+      );
+    }
+    onProgress?.(25, 'Salvando versão cortada no Drive (modo compatível)...', 'uploading');
+    const fileBase64 = await fileToBase64(wavBlob);
+    const fb = await callAppsScriptUpload(
+      {
+        action: 'admin_replace_audio',
+        token,
+        id: submission.id,
+        filename: targetFilename,
+        mimeType: 'audio/wav',
+        durationFormatted: durationFormatted || '',
+        fileBase64
+      },
+      wavBlob.size,
+      onProgress
+    );
+    updatedSubmission = fb.submission;
+  }
+
+  invalidateCachedAudioBlob(oldKey);
+  await deleteOfflineAudioBlob(oldKey);
+  const newKey = updatedSubmission.file_id || updatedSubmission.id;
+  putCachedAudioBlob(newKey, wavBlob);
+  await saveOfflineAudioBlob(newKey, wavBlob, {
+    studentName: updatedSubmission.student_name,
+    location: updatedSubmission.location
+  });
+  onProgress?.(100, 'Versão cortada salva no Google Drive!', 'done');
+  return updatedSubmission;
 }

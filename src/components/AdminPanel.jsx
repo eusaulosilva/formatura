@@ -1,19 +1,24 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CalendarClock,
   Check,
   CheckCircle2,
+  ClipboardList,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Folder,
   FolderArchive,
   Image as ImageIcon,
+  ListOrdered,
   Lock,
   LogOut,
   Mail,
+  MessageCircle,
   PauseCircle,
   Pencil,
   Play,
@@ -26,6 +31,7 @@ import {
   Settings,
   ShieldCheck,
   Trash2,
+  WifiOff,
   X
 } from 'lucide-react';
 import { APP_CONFIG } from '../config.js';
@@ -39,6 +45,7 @@ import {
   listSubmissions,
   restoreAdminSessionAndList,
   saveAdminSettings,
+  saveExpectedStudentsMap,
   setSubmissionsStatus,
   signInAdmin,
   signOutAdmin,
@@ -46,6 +53,7 @@ import {
   updateSubmissionFile
 } from '../services/musicService.js';
 import {
+  buildProtocolCode,
   buildWhatsAppLink,
   compressLogoImageToDataUrl,
   escapeHtml,
@@ -55,6 +63,8 @@ import {
   generateSubmissionsCsv,
   getFileExtension,
   normalizeDurationDisplay,
+  normalizeNameForComparison,
+  normalizeSongTitleForComparison,
   normalizeStartTimeDisplay,
   parseStartTimeInput,
   sanitizeFolderName,
@@ -118,16 +128,28 @@ export default function AdminPanel({ onBackToForm }) {
     closedLocations: [],
     closedMessage: 'O prazo para envio das músicas foi encerrado pela comissão de formatura.',
     notifyEmail: '',
-    notifyOnUpload: false
+    notifyOnUpload: false,
+    expectedStudents: {}
   });
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [draftClosedMessage, setDraftClosedMessage] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
+  const [isOfflineSnapshot, setIsOfflineSnapshot] = useState(false);
 
-  // Modo Mesa de Som / DJ, Cortador de Áudio e Modal de Configurações
+  // Modo Mesa de Som / DJ, Cortador de Áudio, Checklist da Turma, WhatsApp Rápido e Configurações
   const [djModeOpen, setDjModeOpen] = useState(false);
   const [trimmerTarget, setTrimmerTarget] = useState(null);
   const [autoTrimOnDownload, setAutoTrimOnDownload] = useState(true);
+  const [numberFilesInZip, setNumberFilesInZip] = useState(false);
+
+  const [checklistModalOpen, setChecklistModalOpen] = useState(false);
+  const [checklistLocation, setChecklistLocation] = useState('');
+  const [checklistDraftText, setChecklistDraftText] = useState('');
+  const [savingChecklist, setSavingChecklist] = useState(false);
+  const [copiedMissingList, setCopiedMissingList] = useState(false);
+
+  const [whatsAppModalItem, setWhatsAppModalItem] = useState(null);
+
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState(null);
   const [newLocationInput, setNewLocationInput] = useState('');
@@ -176,6 +198,7 @@ export default function AdminPanel({ onBackToForm }) {
           setSubmissions(session.submissions || []);
           setDriveFolderUrl(session.driveFolderUrl || '');
           setSheetUrl(session.sheetUrl || '');
+          setIsOfflineSnapshot(Boolean(session.offlineFallback));
           if (session.settings) applySettings(session.settings);
         }
       } finally {
@@ -200,6 +223,7 @@ export default function AdminPanel({ onBackToForm }) {
     try {
       const data = await listSubmissions();
       setSubmissions(data.submissions || []);
+      setIsOfflineSnapshot(Boolean(data.offlineFallback));
       if (data.driveFolderUrl) setDriveFolderUrl(data.driveFolderUrl);
       if (data.sheetUrl) setSheetUrl(data.sheetUrl);
       if (data.settings) applySettings(data.settings);
@@ -436,6 +460,189 @@ export default function AdminPanel({ onBackToForm }) {
     () => submissions.filter((item) => Boolean(item.reviewed)).length,
     [submissions]
   );
+
+  // Detecta músicas repetidas dentro da mesma pasta/local para alertar visualmente na tabela
+  const duplicateSongIds = useMemo(() => {
+    const dupIds = new Set();
+    const byLoc = new Map();
+    submissions.forEach((item) => {
+      const locKey = String(item.location || '').toLowerCase();
+      if (!byLoc.has(locKey)) byLoc.set(locKey, []);
+      byLoc.get(locKey).push(item);
+    });
+    for (const list of byLoc.values()) {
+      for (let i = 0; i < list.length; i += 1) {
+        const a = list[i];
+        const aNorm = normalizeSongTitleForComparison(a.original_filename);
+        for (let j = i + 1; j < list.length; j += 1) {
+          const b = list[j];
+          const sameSha = a.sha256 && b.sha256 && a.sha256 === b.sha256;
+          const bNorm = normalizeSongTitleForComparison(b.original_filename);
+          const sameTitle = aNorm.length >= 6 && aNorm === bNorm;
+          if (sameSha || sameTitle) {
+            dupIds.add(a.id);
+            dupIds.add(b.id);
+          }
+        }
+      }
+    }
+    return dupIds;
+  }, [submissions]);
+
+  // Compara lista oficial de formandos esperados com os que já enviaram
+  function doesExpectedMatchSubmitted(expectedRaw, submittedRaw) {
+    const exp = normalizeNameForComparison(expectedRaw);
+    const sub = normalizeNameForComparison(submittedRaw);
+    if (!exp || !sub) return false;
+    if (exp === sub) return true;
+    const expTokens = exp.split(' ').filter((t) => t.length >= 2);
+    const subTokens = sub.split(' ').filter((t) => t.length >= 2);
+    if (expTokens.length >= 2 && subTokens.length >= 2) {
+      // Primeiro nome igual + todos os nomes esperados presentes (ou primeiro+último iguais)
+      if (expTokens[0] === subTokens[0]) {
+        const allExpInSub = expTokens.every((t) => subTokens.includes(t));
+        const allSubInExp = subTokens.every((t) => expTokens.includes(t));
+        if (allExpInSub || allSubInExp) return true;
+      }
+    }
+    return false;
+  }
+
+  const checklistSummary = useMemo(() => {
+    const loc = checklistLocation || allLocations[0] || '';
+    const map = siteSettings.expectedStudents || {};
+    const savedKey = Object.keys(map).find((k) => k.toLowerCase() === loc.toLowerCase());
+    const draftLines = checklistModalOpen
+      ? checklistDraftText
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : savedKey
+        ? map[savedKey] || []
+        : [];
+
+    const locSubmissions = submissions.filter(
+      (s) => String(s.location || '').toLowerCase() === loc.toLowerCase()
+    );
+
+    const sent = [];
+    const missing = [];
+    draftLines.forEach((expectedName) => {
+      const hit = locSubmissions.find((s) => doesExpectedMatchSubmitted(expectedName, s.student_name));
+      if (hit) {
+        sent.push({ expectedName, submission: hit });
+      } else {
+        missing.push(expectedName);
+      }
+    });
+
+    return { loc, totalExpected: draftLines.length, sent, missing, rawList: draftLines };
+  }, [
+    checklistLocation,
+    allLocations,
+    siteSettings.expectedStudents,
+    checklistModalOpen,
+    checklistDraftText,
+    submissions
+  ]);
+
+  // Conta total geral de formandos pendentes em todos os locais (para badge no botão do topo)
+  const totalMissingAcrossLocations = useMemo(() => {
+    const map = siteSettings.expectedStudents || {};
+    let missingCount = 0;
+    for (const [loc, list] of Object.entries(map)) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const locSubs = submissions.filter(
+        (s) => String(s.location || '').toLowerCase() === loc.toLowerCase()
+      );
+      list.forEach((expName) => {
+        const hit = locSubs.find((s) => doesExpectedMatchSubmitted(expName, s.student_name));
+        if (!hit) missingCount += 1;
+      });
+    }
+    return missingCount;
+  }, [siteSettings.expectedStudents, submissions]);
+
+  function openChecklistModal() {
+    const defaultLoc =
+      selectedLocation !== 'ALL' ? selectedLocation : allLocations[0] || 'Mansidão';
+    selectChecklistLocationTab(defaultLoc);
+    setChecklistModalOpen(true);
+  }
+
+  function selectChecklistLocationTab(loc) {
+    setChecklistLocation(loc);
+    setCopiedMissingList(false);
+    const map = siteSettings.expectedStudents || {};
+    const key = Object.keys(map).find((k) => k.toLowerCase() === loc.toLowerCase());
+    const arr = key && Array.isArray(map[key]) ? map[key] : [];
+    setChecklistDraftText(arr.join('\n'));
+  }
+
+  async function handleSaveChecklistForLocation() {
+    const loc = checklistLocation || allLocations[0];
+    if (!loc) return;
+    setSavingChecklist(true);
+    setAlertState(null);
+    try {
+      const cleanNames = checklistDraftText
+        .split(/\r?\n/)
+        .map((s) => s.replace(/^[\s•\-*\d.)]+/, '').trim())
+        .filter(Boolean);
+
+      const nextMap = { ...(siteSettings.expectedStudents || {}) };
+      for (const k of Object.keys(nextMap)) {
+        if (k.toLowerCase() === loc.toLowerCase() && k !== loc) {
+          delete nextMap[k];
+        }
+      }
+      nextMap[loc] = cleanNames;
+
+      const updatedSettings = await saveExpectedStudentsMap(nextMap);
+      applySettings(updatedSettings);
+      setChecklistDraftText(cleanNames.join('\n'));
+      setAlertState({
+        type: 'success',
+        text: `Lista oficial de "${loc}" salva (${cleanNames.length} formando(s))!`
+      });
+    } catch (err) {
+      setAlertState({
+        type: 'error',
+        text: err?.message || 'Erro ao salvar lista de formandos.'
+      });
+    } finally {
+      setSavingChecklist(false);
+    }
+  }
+
+  async function handleCopyMissingToWhatsAppGroup() {
+    const { loc, missing } = checklistSummary;
+    if (missing.length === 0) return;
+    const dl = getEffectiveDeadlineForLocation(siteSettings, loc);
+    const publicUrl = window.location.origin;
+    const lines = [
+      `🎓 *Lembrete de Música da Formatura — ${loc}*`,
+      dl ? `⏰ Prazo final: *${formatDateBR(dl)}*` : '',
+      `🔗 Link para envio: ${publicUrl}`,
+      '',
+      `Ainda faltam enviar (${missing.length}):`,
+      ...missing.map((n) => `• ${n}`)
+    ].filter((l) => l !== '');
+
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopiedMissingList(true);
+    setTimeout(() => setCopiedMissingList(false), 2600);
+  }
 
   const filteredSubmissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -714,7 +921,33 @@ export default function AdminPanel({ onBackToForm }) {
       zip.file('lista_formandos.csv', generateSubmissionsCsv(filteredSubmissions));
 
       const organizeInSubfolders = selectedLocation === 'ALL';
-      const total = filteredSubmissions.length;
+      // Se "Numerar no ZIP" estiver ativo, ordena alfabeticamente dentro de cada pasta e gera prefixo 01, 02...
+      const orderedItems = [...filteredSubmissions];
+      const prefixByItemId = new Map();
+
+      if (numberFilesInZip) {
+        orderedItems.sort((a, b) => {
+          const locCmp = String(a.location || '').localeCompare(String(b.location || ''), 'pt-BR');
+          if (organizeInSubfolders && locCmp !== 0) return locCmp;
+          return a.student_name.localeCompare(b.student_name, 'pt-BR');
+        });
+
+        const counterByLoc = new Map();
+        const totalByLoc = new Map();
+        orderedItems.forEach((it) => {
+          const k = organizeInSubfolders ? String(it.location || 'Geral') : '__SINGLE__';
+          totalByLoc.set(k, (totalByLoc.get(k) || 0) + 1);
+        });
+        orderedItems.forEach((it) => {
+          const k = organizeInSubfolders ? String(it.location || 'Geral') : '__SINGLE__';
+          const nextNum = (counterByLoc.get(k) || 0) + 1;
+          counterByLoc.set(k, nextNum);
+          const digitsWidth = (totalByLoc.get(k) || 0) >= 100 ? 3 : 2;
+          prefixByItemId.set(it.id, `${String(nextNum).padStart(digitsWidth, '0')} - `);
+        });
+      }
+
+      const total = orderedItems.length;
       let completed = 0;
       let cursor = 0;
       const CONCURRENCY = Math.min(3, total);
@@ -723,16 +956,18 @@ export default function AdminPanel({ onBackToForm }) {
         while (cursor < total) {
           const index = cursor;
           cursor += 1;
-          const item = filteredSubmissions[index];
+          const item = orderedItems[index];
           const { blob, filename } = await prepareDownloadBlobAndName(item, autoTrimOnDownload);
+          const numPrefix = prefixByItemId.get(item.id) || '';
+          const finalName = `${numPrefix}${filename}`;
           const zipPath = organizeInSubfolders
-            ? `${item.location || 'Geral'}/${filename}`
-            : filename;
+            ? `${item.location || 'Geral'}/${finalName}`
+            : finalName;
           zip.file(zipPath, blob);
           completed += 1;
           setZipProgress({
             percent: Math.round((completed / total) * 85),
-            label: `Processadas ${completed} de ${total}: ${item.location} / ${filename}`
+            label: `Processadas ${completed} de ${total}: ${item.location} / ${finalName}`
           });
         }
       }
@@ -923,10 +1158,22 @@ export default function AdminPanel({ onBackToForm }) {
                 closePlayer();
                 setDjModeOpen(true);
               }}
-              title="Abrir modo operação ao vivo com pré-carregamento e Fade Out suave"
+              title="Abrir modo operação ao vivo com cache 100% offline, Auto-Volume e Fade Out"
             >
               <Radio size={15} />
               <span>Mesa de Som (Ao Vivo)</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={openChecklistModal}
+              title="Comparar lista oficial da turma com quem já enviou"
+            >
+              <ClipboardList size={15} />
+              <span>Quem Falta</span>
+              {totalMissingAcrossLocations > 0 && (
+                <span className="missing-count-pill">{totalMissingAcrossLocations}</span>
+              )}
             </button>
             <button
               type="button"
@@ -982,6 +1229,17 @@ export default function AdminPanel({ onBackToForm }) {
             </button>
           </div>
         </header>
+
+        {isOfflineSnapshot && (
+          <div className="offline-admin-banner" role="status">
+            <WifiOff size={17} style={{ flexShrink: 0 }} />
+            <span>
+              <strong>Modo Offline Ativo:</strong> sem conexão com a internet no momento — exibindo a
+              última lista sincronizada neste computador. Abra a <strong>Mesa de Som (Ao Vivo)</strong>{' '}
+              para tocar as músicas salvas offline!
+            </span>
+          </div>
+        )}
 
         {alertState && (
           <div
@@ -1184,7 +1442,19 @@ export default function AdminPanel({ onBackToForm }) {
                 onChange={(e) => setAutoTrimOnDownload(e.target.checked)}
               />
               <Scissors size={14} />
-              <span>Cortar no trecho ao baixar</span>
+              <span>Cortar no trecho</span>
+            </label>
+            <label
+              className="autotrim-toggle zip-num-toggle"
+              title="Numera os arquivos em ordem alfabética (01 - Nome.mp3, 02 - Nome.mp3) dentro do ZIP para pendrives e mesas de som"
+            >
+              <input
+                type="checkbox"
+                checked={numberFilesInZip}
+                onChange={(e) => setNumberFilesInZip(e.target.checked)}
+              />
+              <ListOrdered size={14} />
+              <span>Numerar ZIP (01, 02...)</span>
             </label>
             <button
               type="button"
@@ -1281,15 +1551,15 @@ export default function AdminPanel({ onBackToForm }) {
                         </span>
                       </td>
                       <td>
-                        <a
-                          className="phone-link"
-                          href={buildWhatsAppLink(item.phone)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Abrir conversa no WhatsApp"
+                        <button
+                          type="button"
+                          className="phone-quick-btn"
+                          title="Enviar mensagem rápida no WhatsApp (aprovada, confirmar minuto ou pedir troca)"
+                          onClick={() => setWhatsAppModalItem(item)}
                         >
-                          {item.phone}
-                        </a>
+                          <MessageCircle size={13} />
+                          <span>{item.phone}</span>
+                        </button>
                       </td>
                       <td>
                         <div className="file-cell">
@@ -1304,6 +1574,15 @@ export default function AdminPanel({ onBackToForm }) {
                               >
                                 <Scissors size={11} />
                                 {startTime}
+                              </span>
+                            )}
+                            {duplicateSongIds.has(item.id) && (
+                              <span
+                                className="dup-class-badge"
+                                title="Outro formando deste mesmo local enviou um arquivo com mesmo hash ou título"
+                              >
+                                <AlertTriangle size={11} />
+                                Repetida
                               </span>
                             )}
                           </div>
@@ -1492,8 +1771,252 @@ export default function AdminPanel({ onBackToForm }) {
             </div>
           }
         >
-          <AudioTrimmerModal submission={trimmerTarget} onClose={() => setTrimmerTarget(null)} />
+          <AudioTrimmerModal
+            submission={trimmerTarget}
+            onClose={() => setTrimmerTarget(null)}
+            onSavedToDrive={(updated) => {
+              setSubmissions((prev) =>
+                prev.map((it) => (it.id === updated.id ? updated : it))
+              );
+              setTrimmerTarget(updated);
+            }}
+          />
         </Suspense>
+      )}
+
+      {/* Modal de Mensagens Rápidas de WhatsApp em 1 Clique */}
+      {whatsAppModalItem && (() => {
+        const firstName = String(whatsAppModalItem.student_name || '').trim().split(/\s+/)[0] || 'Olá';
+        const proto = buildProtocolCode(whatsAppModalItem.id);
+        const startStr = normalizeStartTimeDisplay(whatsAppModalItem.start_time);
+        const publicSite = window.location.origin;
+
+        const templates = [
+          {
+            id: 'approved',
+            badge: '✅ Aprovada',
+            title: 'Avisar que a música foi conferida e aprovada',
+            message: `Olá, ${firstName}! Tudo bem? Passando para avisar que sua música de entrada ("${whatsAppModalItem.download_filename}"${startStr ? ` • início em ${startStr}` : ''}) para a formatura (${whatsAppModalItem.location}) já foi ouvida e aprovada pela organização! 🎓✨`
+          },
+          {
+            id: 'confirm_minute',
+            badge: '⏱️ Minuto de entrada',
+            title: 'Confirmar de qual minuto a música deve começar',
+            message: `Olá, ${firstName}! Recebemos sua música de formatura (${whatsAppModalItem.location}). Só para confirmarmos: você quer que ela comece ${startStr ? `mesmo em ${startStr}` : 'do início (00:00) ou em algum minuto específico'}? Se quiser ajustar direto no site, use seu protocolo ${proto} na aba "Consultar envio": ${publicSite}`
+          },
+          {
+            id: 'request_replace',
+            badge: '⚠️ Pedir substituição',
+            title: 'Solicitar envio de outro áudio (qualidade / volume / música errada)',
+            message: `Olá, ${firstName}! Ouvimos o arquivo que você enviou para a formatura (${whatsAppModalItem.location}) e precisamos que você substitua por outra versão com melhor qualidade/volume. Você pode trocar direto pelo site sem gerar duplicidade usando seu protocolo ${proto} na aba "Consultar envio": ${publicSite}`
+          },
+          {
+            id: 'blank',
+            badge: '💬 Conversa livre',
+            title: 'Abrir WhatsApp sem texto pré-preenchido',
+            message: ''
+          }
+        ];
+
+        return (
+          <div className="modal-backdrop" role="dialog" aria-modal="true">
+            <div className="modal-card">
+              <div className="trimmer-header">
+                <div>
+                  <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <MessageCircle size={18} style={{ color: '#4ade80' }} />
+                    <span>WhatsApp Rápido</span>
+                  </h3>
+                  <p className="trimmer-sub">
+                    <strong>{whatsAppModalItem.student_name}</strong> • {whatsAppModalItem.phone} (
+                    {whatsAppModalItem.location})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setWhatsAppModalItem(null)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="wa-templates-list">
+                {templates.map((tpl) => (
+                  <a
+                    key={tpl.id}
+                    href={buildWhatsAppLink(whatsAppModalItem.phone, tpl.message)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="wa-template-card"
+                    onClick={() => setWhatsAppModalItem(null)}
+                  >
+                    <div className="wa-template-top">
+                      <span className="wa-template-badge">{tpl.badge}</span>
+                      <ExternalLink size={13} />
+                    </div>
+                    <div className="wa-template-title">{tpl.title}</div>
+                    {tpl.message && <p className="wa-template-preview">{tpl.message}</p>}
+                  </a>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Checklist da Turma: Quem Falta Enviar? */}
+      {checklistModalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card modal-wide">
+            <div className="trimmer-header">
+              <div>
+                <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <ClipboardList size={19} style={{ color: 'var(--gold-bright)' }} />
+                  <span>Checklist da Turma — Quem Falta Enviar?</span>
+                </h3>
+                <p className="trimmer-sub">
+                  Cole a lista oficial de nomes de cada local para ver automaticamente quem já
+                  enviou e copiar a cobrança para o grupo do WhatsApp.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setChecklistModalOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="location-tabs" style={{ marginBottom: 14 }}>
+              {allLocations.map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  className={`location-tab ${checklistSummary.loc === loc ? 'active' : ''}`}
+                  onClick={() => selectChecklistLocationTab(loc)}
+                >
+                  <Folder size={14} />
+                  <span>{loc}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="checklist-grid">
+              <div className="checklist-editor-col">
+                <label className="field-label" htmlFor="expectedListTextarea">
+                  <span>Lista oficial de {checklistSummary.loc}</span>
+                  <span className="field-hint">1 formando por linha</span>
+                </label>
+                <textarea
+                  id="expectedListTextarea"
+                  rows={10}
+                  className="input-control"
+                  placeholder={'Ex.:\nAna Clara Oliveira\nBruno Henrique Santos\nCamila Souza Lima'}
+                  value={checklistDraftText}
+                  onChange={(e) => setChecklistDraftText(e.target.value)}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingChecklist}
+                    onClick={handleSaveChecklistForLocation}
+                  >
+                    <Check size={14} />
+                    <span>
+                      {savingChecklist ? 'Salvando...' : `Salvar Lista de ${checklistSummary.loc}`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="checklist-status-col">
+                {checklistSummary.totalExpected === 0 ? (
+                  <div className="checklist-empty-hint">
+                    Cole os nomes da turma de <strong>{checklistSummary.loc}</strong> ao lado para
+                    cruzar instantaneamente com os envios recebidos.
+                  </div>
+                ) : (
+                  <>
+                    <div className="checklist-progress-card">
+                      <div className="progress-header">
+                        <span>
+                          <strong>{checklistSummary.sent.length}</strong> de{' '}
+                          <strong>{checklistSummary.totalExpected}</strong> enviaram
+                        </span>
+                        <span style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>
+                          {Math.round(
+                            (checklistSummary.sent.length / checklistSummary.totalExpected) * 100
+                          )}
+                          %
+                        </span>
+                      </div>
+                      <div className="progress-track">
+                        <div
+                          className="progress-bar"
+                          style={{
+                            width: `${Math.round(
+                              (checklistSummary.sent.length / checklistSummary.totalExpected) * 100
+                            )}%`
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="checklist-lists-wrap">
+                      <div className="checklist-section">
+                        <div className="checklist-sec-header missing">
+                          <span>🔴 Faltam enviar ({checklistSummary.missing.length})</span>
+                          {checklistSummary.missing.length > 0 && (
+                            <button
+                              type="button"
+                              className="btn btn-whatsapp btn-sm"
+                              onClick={handleCopyMissingToWhatsAppGroup}
+                            >
+                              {copiedMissingList ? <Check size={13} /> : <Copy size={13} />}
+                              <span>
+                                {copiedMissingList ? 'Copiado!' : 'Copiar para Grupo'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                        {checklistSummary.missing.length === 0 ? (
+                          <div className="checklist-all-done">
+                            🎉 Todos os formandos da lista de {checklistSummary.loc} já enviaram!
+                          </div>
+                        ) : (
+                          <ul className="checklist-names-list">
+                            {checklistSummary.missing.map((nm, idx) => (
+                              <li key={`${nm}-${idx}`} className="missing">
+                                {nm}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      <div className="checklist-section">
+                        <div className="checklist-sec-header sent">
+                          <span>🟢 Já enviaram ({checklistSummary.sent.length})</span>
+                        </div>
+                        <ul className="checklist-names-list">
+                          {checklistSummary.sent.map(({ expectedName, submission }, idx) => (
+                            <li key={`${expectedName}-${idx}`} className="sent">
+                              <span>{expectedName}</span>
+                              <small>{submission.download_filename}</small>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal de Configurações Gerais (Evento, Logo, Locais, Prazo Automático e E-mail) */}

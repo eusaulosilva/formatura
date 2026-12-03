@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CalendarClock,
   CalendarX2,
   Check,
@@ -13,12 +14,16 @@ import {
   Info,
   Lock,
   MapPin,
+  MessageCircle,
   Music,
+  Pencil,
   Play,
+  RefreshCw,
   Scissors,
   Search,
   ShieldCheck,
-  Upload
+  Upload,
+  X
 } from 'lucide-react';
 import { APP_CONFIG } from '../config.js';
 import {
@@ -28,10 +33,13 @@ import {
   getFormStatus,
   getServiceMode,
   isLocationOpenAt,
-  submitStudentSong
+  replaceStudentSong,
+  submitStudentSong,
+  updateStudentStartTime
 } from '../services/musicService.js';
 import {
   buildProtocolCode,
+  buildWhatsAppLink,
   computeFileSha256,
   formatBytes,
   formatCountdownBR,
@@ -86,20 +94,40 @@ export default function StudentForm({ onOpenAdmin }) {
   const [isDragging, setIsDragging] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
+  const [classDuplicateWarning, setClassDuplicateWarning] = useState(null); // { matchedStudent, matchedSong }
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [progress, setProgress] = useState({ percent: 0, label: '', stage: '' });
   const [submittedRecord, setSubmittedRecord] = useState(null);
+  const [lastSubmittedPhone, setLastSubmittedPhone] = useState('');
   const [copiedReceipt, setCopiedReceipt] = useState(false);
 
-  // Estado da consulta de protocolo/telefone
+  // Estado da consulta de protocolo/telefone + autoatendimento de edição/substituição
   const [lookupQuery, setLookupQuery] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState('');
   const [lookupResults, setLookupResults] = useState(null);
+  const [lookupSuccessMsg, setLookupSuccessMsg] = useState('');
+
+  const [editTarget, setEditTarget] = useState(null); // item da consulta aberto para edição
+  const [editActionMode, setEditActionMode] = useState('start_only'); // 'start_only' | 'replace_audio'
+  const [editPhone, setEditPhone] = useState('');
+  const [editStartMode, setEditStartMode] = useState('beginning');
+  const [editStartInput, setEditStartInput] = useState('');
+  const [editFile, setEditFile] = useState(null);
+  const [editAudioMeta, setEditAudioMeta] = useState(null);
+  const [editValidating, setEditValidating] = useState(false);
+  const [editPreviewUrl, setEditPreviewUrl] = useState('');
+  const [editPreviewSec, setEditPreviewSec] = useState(0);
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editProgress, setEditProgress] = useState({ percent: 0, label: '' });
+  const [editError, setEditError] = useState('');
+  const [editDupWarning, setEditDupWarning] = useState(null);
 
   const fileInputRef = useRef(null);
   const previewAudioRef = useRef(null);
   const precomputedShaRef = useRef({ file: null, promise: null });
+  const editAudioRef = useRef(null);
+  const editShaRef = useRef({ file: null, promise: null });
   const mode = getServiceMode();
 
   // Revalida configurações e status em segundo plano sem bloquear a abertura
@@ -150,8 +178,9 @@ export default function StudentForm({ onOpenAdmin }) {
   useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
     };
-  }, [previewUrl]);
+  }, [previewUrl, editPreviewUrl]);
 
   const openLocations = siteSettings.locations.filter((loc) =>
     isLocationOpenAt(siteSettings, loc, nowMs)
@@ -186,6 +215,7 @@ export default function StudentForm({ onOpenAdmin }) {
 
   async function handleFilePick(file) {
     setErrorMsg('');
+    setClassDuplicateWarning(null);
     if (!file) return;
 
     const validation = validateAudioFile(file, APP_CONFIG);
@@ -228,6 +258,7 @@ export default function StudentForm({ onOpenAdmin }) {
     setPreviewCurrentSec(0);
     setStartMode('beginning');
     setStartTimeInput('');
+    setClassDuplicateWarning(null);
     precomputedShaRef.current = { file: null, promise: null };
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
@@ -270,9 +301,11 @@ export default function StudentForm({ onOpenAdmin }) {
     setTimeout(() => setCopiedReceipt(false), 2600);
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
+  async function executeStudentSubmission(confirmClassDuplicate = false) {
     setErrorMsg('');
+    if (!confirmClassDuplicate) {
+      setClassDuplicateWarning(null);
+    }
 
     if (!location) {
       setErrorMsg('Selecione o local da formatura (pasta onde sua música será salva).');
@@ -317,6 +350,7 @@ export default function StudentForm({ onOpenAdmin }) {
       finalStartFormatted = parsedStart.formatted;
     }
 
+    setClassDuplicateWarning(null);
     setIsSubmitting(true);
     setProgress({ percent: 10, label: 'Validando áudio...', stage: 'preparing' });
 
@@ -326,6 +360,7 @@ export default function StudentForm({ onOpenAdmin }) {
           ? await precomputedShaRef.current.promise
           : '';
 
+      const savedPhone = phone;
       const submission = await submitStudentSong({
         studentName,
         phone,
@@ -335,11 +370,13 @@ export default function StudentForm({ onOpenAdmin }) {
         durationFormatted: audioMeta.durationFormatted,
         startTime: finalStartFormatted,
         precomputedSha256,
+        confirmClassDuplicate,
         onProgress: (percent, label, stage = 'uploading') => {
           setProgress({ percent, label: label || 'Enviando música...', stage });
         }
       });
 
+      setLastSubmittedPhone(savedPhone);
       setSubmittedRecord(submission);
       setCopiedReceipt(false);
       setStudentName('');
@@ -348,15 +385,29 @@ export default function StudentForm({ onOpenAdmin }) {
       setProgress({ percent: 0, label: '', stage: '' });
     } catch (err) {
       setProgress({ percent: 0, label: '', stage: '' });
-      setErrorMsg(err?.message || 'Não foi possível enviar a música. Tente novamente.');
+      if (err?.code === 'CLASS_DUPLICATE') {
+        setClassDuplicateWarning({
+          matchedStudent: err.matchedStudent,
+          matchedSong: err.matchedSong
+        });
+      } else {
+        setErrorMsg(err?.message || 'Não foi possível enviar a música. Tente novamente.');
+      }
     } finally {
       setIsSubmitting(false);
     }
   }
 
+  function handleSubmit(event) {
+    event.preventDefault();
+    executeStudentSubmission(false);
+  }
+
   async function handleLookupSubmit(event) {
     event.preventDefault();
     setLookupError('');
+    setLookupSuccessMsg('');
+    closeEditPanel();
     setLookupResults(null);
     setLookupLoading(true);
     try {
@@ -366,6 +417,191 @@ export default function StudentForm({ onOpenAdmin }) {
       setLookupError(err?.message || 'Erro ao consultar status.');
     } finally {
       setLookupLoading(false);
+    }
+  }
+
+  function openEditPanel(item) {
+    setLookupSuccessMsg('');
+    setEditError('');
+    setEditDupWarning(null);
+    setEditTarget(item);
+    setEditActionMode('start_only');
+
+    const queryDigits = lookupQuery.replace(/\D/g, '');
+    if (queryDigits.length === 10 || queryDigits.length === 11) {
+      setEditPhone(formatPhoneBR(queryDigits));
+    } else if (queryDigits.length >= 12 && queryDigits.startsWith('55')) {
+      setEditPhone(formatPhoneBR(queryDigits.slice(2)));
+    } else {
+      setEditPhone('');
+    }
+
+    const existingStart = normalizeStartTimeDisplay(item.start_time);
+    if (existingStart) {
+      setEditStartMode('custom');
+      setEditStartInput(existingStart);
+    } else {
+      setEditStartMode('beginning');
+      setEditStartInput('');
+    }
+
+    if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
+    setEditPreviewUrl('');
+    setEditFile(null);
+    setEditAudioMeta(null);
+    setEditPreviewSec(0);
+    editShaRef.current = { file: null, promise: null };
+  }
+
+  function closeEditPanel() {
+    if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
+    setEditPreviewUrl('');
+    setEditTarget(null);
+    setEditFile(null);
+    setEditAudioMeta(null);
+    setEditError('');
+    setEditDupWarning(null);
+    setEditProgress({ percent: 0, label: '' });
+  }
+
+  async function handleEditFilePick(file) {
+    setEditError('');
+    setEditDupWarning(null);
+    if (!file) return;
+
+    const validation = validateAudioFile(file, APP_CONFIG);
+    if (!validation.valid) {
+      setEditFile(null);
+      setEditAudioMeta(null);
+      setEditError(validation.error);
+      return;
+    }
+
+    setEditValidating(true);
+    const playability = await inspectAudioPlayability(file);
+    setEditValidating(false);
+
+    if (!playability.valid) {
+      setEditFile(null);
+      setEditAudioMeta(null);
+      setEditError(playability.error);
+      return;
+    }
+
+    if (editPreviewUrl) URL.revokeObjectURL(editPreviewUrl);
+    setEditFile(file);
+    setEditAudioMeta({
+      durationSeconds: playability.durationSeconds,
+      durationFormatted: playability.durationFormatted
+    });
+    setEditPreviewSec(0);
+    setEditPreviewUrl(URL.createObjectURL(file));
+    editShaRef.current = {
+      file,
+      promise: computeFileSha256(file).catch(() => '')
+    };
+  }
+
+  async function executeLookupEditSave(confirmClassDuplicate = false) {
+    if (!editTarget) return;
+    setEditError('');
+    if (!confirmClassDuplicate) setEditDupWarning(null);
+
+    if (!isValidPhoneBR(editPhone)) {
+      setEditError('Confirme o telefone com DDD usado quando você enviou a música.');
+      return;
+    }
+
+    let finalStart = '';
+    if (editStartMode === 'custom') {
+      if (!editStartInput.trim()) {
+        setEditError('Informe o minuto (ex.: 0:45) ou marque "Começar do início".');
+        return;
+      }
+      const maxDur = editActionMode === 'replace_audio' ? editAudioMeta?.durationSeconds || 0 : 0;
+      const parsed = parseStartTimeInput(editStartInput, maxDur);
+      if (!parsed.valid) {
+        setEditError(parsed.error);
+        return;
+      }
+      if (parsed.seconds <= 0) {
+        setEditError('Para 00:00, escolha "Começar do início".');
+        return;
+      }
+      finalStart = parsed.formatted;
+    }
+
+    if (editActionMode === 'replace_audio' && (!editFile || !editAudioMeta)) {
+      setEditError('Selecione o novo arquivo de música para substituir o anterior.');
+      return;
+    }
+
+    setEditDupWarning(null);
+    setEditSubmitting(true);
+    setEditProgress({ percent: 12, label: 'Salvando alteração...' });
+
+    try {
+      let updated;
+      if (editActionMode === 'start_only') {
+        updated = await updateStudentStartTime({
+          id: editTarget.id,
+          protocol: editTarget.protocol,
+          phone: editPhone,
+          startTime: finalStart
+        });
+      } else {
+        const preSha =
+          editShaRef.current.file === editFile && editShaRef.current.promise
+            ? await editShaRef.current.promise
+            : '';
+        updated = await replaceStudentSong({
+          id: editTarget.id,
+          protocol: editTarget.protocol,
+          phone: editPhone,
+          file: editFile,
+          durationSeconds: editAudioMeta.durationSeconds,
+          durationFormatted: editAudioMeta.durationFormatted,
+          startTime: finalStart,
+          precomputedSha256: preSha,
+          confirmClassDuplicate,
+          onProgress: (percent, label) => setEditProgress({ percent, label })
+        });
+      }
+
+      setLookupResults((prev) =>
+        (prev || []).map((it) =>
+          it.protocol === editTarget.protocol
+            ? {
+                ...it,
+                id: updated.id || it.id,
+                download_filename: updated.download_filename || it.download_filename,
+                original_filename: updated.original_filename || it.original_filename,
+                duration_formatted: updated.duration_formatted || it.duration_formatted,
+                start_time: updated.start_time,
+                reviewed: false,
+                created_at: updated.created_at || it.created_at
+              }
+            : it
+        )
+      );
+      setLookupSuccessMsg(
+        editActionMode === 'replace_audio'
+          ? 'Música substituída com sucesso! Seu número de protocolo continua o mesmo.'
+          : 'Minuto de início atualizado com sucesso!'
+      );
+      closeEditPanel();
+    } catch (err) {
+      if (err?.code === 'CLASS_DUPLICATE') {
+        setEditDupWarning({
+          matchedStudent: err.matchedStudent,
+          matchedSong: err.matchedSong
+        });
+      } else {
+        setEditError(err?.message || 'Não foi possível salvar a alteração.');
+      }
+    } finally {
+      setEditSubmitting(false);
+      setEditProgress({ percent: 0, label: '' });
     }
   }
 
@@ -438,6 +674,13 @@ export default function StudentForm({ onOpenAdmin }) {
                   </div>
                 )}
 
+                {lookupSuccessMsg && (
+                  <div className="alert alert-success" role="status">
+                    <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
+                    <span>{lookupSuccessMsg}</span>
+                  </div>
+                )}
+
                 <form className="lookup-form" onSubmit={handleLookupSubmit}>
                   <input
                     type="text"
@@ -468,6 +711,13 @@ export default function StudentForm({ onOpenAdmin }) {
                       lookupResults.map((item) => {
                         const dur = normalizeDurationDisplay(item.duration_formatted);
                         const start = normalizeStartTimeDisplay(item.start_time) || 'Do início';
+                        const canStudentEdit = isLocationOpenAt(siteSettings, item.location, nowMs);
+                        const isEditingThis = editTarget?.protocol === item.protocol;
+                        const editParsedStart = parseStartTimeInput(
+                          editStartInput,
+                          editActionMode === 'replace_audio' ? editAudioMeta?.durationSeconds || 0 : 0
+                        );
+
                         return (
                           <div className="receipt-card" key={`${item.protocol}-${item.created_at}`}>
                             <div className="lookup-status-top">
@@ -506,6 +756,252 @@ export default function StudentForm({ onOpenAdmin }) {
                               <span>Enviado em</span>
                               <strong>{formatDateBR(item.created_at)}</strong>
                             </div>
+
+                            {/* Ação de autoatendimento: editar minuto ou trocar música sem duplicar */}
+                            <div className="lookup-card-footer">
+                              {canStudentEdit ? (
+                                !isEditingThis ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => openEditPanel(item)}
+                                  >
+                                    <Pencil size={14} />
+                                    <span>Alterar minuto ou trocar música</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    onClick={closeEditPanel}
+                                    disabled={editSubmitting}
+                                  >
+                                    <X size={14} />
+                                    <span>Cancelar edição</span>
+                                  </button>
+                                )
+                              ) : (
+                                <span className="lookup-locked-hint">
+                                  <Lock size={12} />
+                                  Prazo de alterações encerrado para {item.location}
+                                </span>
+                              )}
+                            </div>
+
+                            {isEditingThis && (
+                              <div className="student-edit-panel">
+                                <div className="start-mode-grid" style={{ marginBottom: 12 }}>
+                                  <button
+                                    type="button"
+                                    className={`start-mode-option ${editActionMode === 'start_only' ? 'active' : ''}`}
+                                    onClick={() => {
+                                      setEditActionMode('start_only');
+                                      setEditError('');
+                                      setEditDupWarning(null);
+                                    }}
+                                  >
+                                    <Scissors size={14} />
+                                    <span>Só mudar minuto</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`start-mode-option ${editActionMode === 'replace_audio' ? 'active' : ''}`}
+                                    onClick={() => {
+                                      setEditActionMode('replace_audio');
+                                      setEditError('');
+                                      setEditDupWarning(null);
+                                    }}
+                                  >
+                                    <RefreshCw size={14} />
+                                    <span>Trocar música</span>
+                                  </button>
+                                </div>
+
+                                {editError && (
+                                  <div className="alert alert-error" style={{ marginBottom: 12 }}>
+                                    <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                                    <span>{editError}</span>
+                                  </div>
+                                )}
+
+                                {editDupWarning && (
+                                  <div className="class-dup-warning-box" style={{ marginBottom: 12 }}>
+                                    <div className="class-dup-header">
+                                      <AlertTriangle size={17} />
+                                      <strong>Música já escolhida na turma ({item.location})</strong>
+                                    </div>
+                                    <p>
+                                      Outro formando (<strong>{editDupWarning.matchedStudent}</strong>) já
+                                      enviou esta música
+                                      {editDupWarning.matchedSong ? ` ("${editDupWarning.matchedSong}")` : ''}.
+                                      Deseja escolher outra ou substituir mesmo assim?
+                                    </p>
+                                    <div className="class-dup-actions">
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => {
+                                          setEditDupWarning(null);
+                                          setEditFile(null);
+                                          setEditAudioMeta(null);
+                                        }}
+                                      >
+                                        Escolher outra
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        onClick={() => executeLookupEditSave(true)}
+                                      >
+                                        Substituir mesmo assim
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="field-group" style={{ marginBottom: 12 }}>
+                                  <label className="field-label">
+                                    <span>Confirme seu telefone (segurança)</span>
+                                    <span className="field-hint">Com DDD</span>
+                                  </label>
+                                  <input
+                                    type="tel"
+                                    inputMode="numeric"
+                                    className="input-control"
+                                    placeholder="(77) 99999-9999"
+                                    maxLength={15}
+                                    value={editPhone}
+                                    onChange={(e) => setEditPhone(formatPhoneBR(e.target.value))}
+                                  />
+                                </div>
+
+                                {editActionMode === 'replace_audio' && (
+                                  <div className="field-group" style={{ marginBottom: 12 }}>
+                                    <label className="field-label">
+                                      <span>Nova música</span>
+                                      <span className="field-hint">Substitui o arquivo anterior</span>
+                                    </label>
+                                    <input
+                                      type="file"
+                                      className="input-control"
+                                      accept=".mp3,.wav,.m4a,.ogg,audio/*"
+                                      disabled={editValidating || editSubmitting}
+                                      onChange={(e) => {
+                                        const picked = e.target.files?.[0];
+                                        if (picked) handleEditFilePick(picked);
+                                      }}
+                                    />
+                                    {editValidating && (
+                                      <p className="field-hint" style={{ marginTop: 6 }}>
+                                        Verificando áudio...
+                                      </p>
+                                    )}
+                                    {editFile && editPreviewUrl && (
+                                      <div style={{ marginTop: 8 }}>
+                                        <audio
+                                          ref={editAudioRef}
+                                          className="audio-preview"
+                                          src={editPreviewUrl}
+                                          controls
+                                          preload="metadata"
+                                          onTimeUpdate={(e) =>
+                                            setEditPreviewSec(
+                                              Math.floor(e.currentTarget.currentTime || 0)
+                                            )
+                                          }
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                <div className="field-group" style={{ marginBottom: 12 }}>
+                                  <label className="field-label">
+                                    <span>Onde a música deve começar?</span>
+                                  </label>
+                                  <div className="start-mode-grid">
+                                    <button
+                                      type="button"
+                                      className={`start-mode-option ${editStartMode === 'beginning' ? 'active' : ''}`}
+                                      onClick={() => {
+                                        setEditStartMode('beginning');
+                                        setEditStartInput('');
+                                      }}
+                                    >
+                                      <Play size={14} />
+                                      <span>Do início (00:00)</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`start-mode-option ${editStartMode === 'custom' ? 'active' : ''}`}
+                                      onClick={() => {
+                                        setEditStartMode('custom');
+                                        if (!editStartInput && editPreviewSec > 0) {
+                                          setEditStartInput(formatDuration(editPreviewSec));
+                                        }
+                                      }}
+                                    >
+                                      <Scissors size={14} />
+                                      <span>Escolher minuto</span>
+                                    </button>
+                                  </div>
+
+                                  {editStartMode === 'custom' && (
+                                    <div className="start-time-row" style={{ marginTop: 8 }}>
+                                      <input
+                                        type="text"
+                                        className="input-control"
+                                        placeholder="Ex.: 0:45"
+                                        maxLength={8}
+                                        value={editStartInput}
+                                        onChange={(e) => setEditStartInput(e.target.value)}
+                                      />
+                                      {editFile && editPreviewSec > 0 && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary btn-sm"
+                                          onClick={() =>
+                                            setEditStartInput(formatDuration(editPreviewSec))
+                                          }
+                                        >
+                                          Usar {formatDuration(editPreviewSec)}
+                                        </button>
+                                      )}
+                                      {editFile &&
+                                        editParsedStart.valid &&
+                                        editParsedStart.seconds > 0 && (
+                                          <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => {
+                                              if (editAudioRef.current) {
+                                                editAudioRef.current.currentTime =
+                                                  editParsedStart.seconds;
+                                                editAudioRef.current.play().catch(() => {});
+                                              }
+                                            }}
+                                          >
+                                            Testar
+                                          </button>
+                                        )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-block"
+                                  disabled={editSubmitting || editValidating}
+                                  onClick={() => executeLookupEditSave(false)}
+                                >
+                                  {editSubmitting
+                                    ? editProgress.label || 'Salvando...'
+                                    : editActionMode === 'replace_audio'
+                                      ? 'Confirmar Substituição de Música'
+                                      : 'Salvar Novo Minuto de Início'}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         );
                       })
@@ -586,6 +1082,20 @@ export default function StudentForm({ onOpenAdmin }) {
                           {copiedReceipt ? 'Comprovante copiado!' : 'Copiar comprovante'}
                         </span>
                       </button>
+                      {(submittedRecord.phone || lastSubmittedPhone) && (
+                        <a
+                          href={buildWhatsAppLink(
+                            submittedRecord.phone || lastSubmittedPhone,
+                            `${buildReceiptText(submittedRecord)}\nLink para consultar: ${window.location.origin}`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-whatsapp"
+                        >
+                          <MessageCircle size={16} />
+                          <span>Salvar no meu WhatsApp</span>
+                        </a>
+                      )}
                       <button
                         type="button"
                         className="btn btn-secondary"
@@ -1004,6 +1514,41 @@ export default function StudentForm({ onOpenAdmin }) {
                         </div>
                       )}
                     </div>
+
+                    {classDuplicateWarning && (
+                      <div className="class-dup-warning-box" role="alert">
+                        <div className="class-dup-header">
+                          <AlertTriangle size={18} />
+                          <strong>Atenção: música repetida na turma ({location})</strong>
+                        </div>
+                        <p>
+                          Outro formando deste mesmo local (
+                          <strong>{classDuplicateWarning.matchedStudent}</strong>) já enviou esta
+                          mesma música
+                          {classDuplicateWarning.matchedSong
+                            ? ` ("${classDuplicateWarning.matchedSong}")`
+                            : ''}
+                          . Recomendamos escolher outra para sua entrada ser exclusiva!
+                        </p>
+                        <div className="class-dup-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={clearFile}
+                          >
+                            Escolher outra música
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={isSubmitting}
+                            onClick={() => executeStudentSubmission(true)}
+                          >
+                            Enviar esta mesmo assim
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     <button
                       type="submit"

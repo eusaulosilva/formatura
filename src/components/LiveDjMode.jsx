@@ -1,21 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   Download,
   Folder,
+  GripVertical,
+  HardDriveDownload,
+  ListOrdered,
   Pause,
   Play,
   Repeat,
   RotateCcw,
   Scissors,
+  SkipBack,
   SkipForward,
+  Sliders,
   Square,
+  Trash2,
   Volume2,
   VolumeX,
-  Zap
+  Wifi,
+  WifiOff
 } from 'lucide-react';
-import { downloadSubmissionBlob, isAudioBlobCached } from '../services/musicService.js';
+import {
+  clearAllOfflineAudioBlobs,
+  downloadSubmissionBlob,
+  isAudioBlobCached,
+  listOfflineCachedKeys
+} from '../services/musicService.js';
 import {
   formatDuration,
   normalizeDurationDisplay,
@@ -23,11 +37,35 @@ import {
   parseStartTimeInput
 } from '../utils/audioUtils.js';
 
+const DJ_CUSTOM_ORDER_KEY = 'formatura_dj_custom_order_v1';
+const DJ_PLAYED_IDS_KEY = 'formatura_dj_played_ids_v1';
+const DJ_QUEUE_MODE_KEY = 'formatura_dj_queue_mode_v1';
+
+function readJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function LiveDjMode({ submissions, allLocations, initialLocation, onClose }) {
   const [selectedLocation, setSelectedLocation] = useState(initialLocation || 'ALL');
   const [search, setSearch] = useState('');
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
 
-  // Controle de pré-carregamento em memória (0ms de delay na cerimônia)
+  // Modo da fila: 'alpha' (A-Z) | 'ceremony' (ordem personalizada do cerimonial)
+  const [queueMode, setQueueMode] = useState(() =>
+    readJsonStorage(DJ_QUEUE_MODE_KEY, 'alpha') === 'ceremony' ? 'ceremony' : 'alpha'
+  );
+  // Mapa { [scopeKey]: [id1, id2, ...] }
+  const [customOrders, setCustomOrders] = useState(() => readJsonStorage(DJ_CUSTOM_ORDER_KEY, {}));
+  const [draggedId, setDraggedId] = useState(null);
+
+  // Controle de cache offline permanente (IndexedDB + memória)
   const [preloading, setPreloading] = useState(false);
   const [preloadProgress, setPreloadProgress] = useState({ done: 0, total: 0 });
   const [cachedIds, setCachedIds] = useState(() => {
@@ -39,7 +77,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
   });
 
   // Estado do Deck ativo
-  const [currentTrack, setCurrentTrack] = useState(null); // submission
+  const [currentTrack, setCurrentTrack] = useState(null);
   const [loadingTrackId, setLoadingTrackId] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFading, setIsFading] = useState(false);
@@ -47,39 +85,196 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [loopEnabled, setLoopEnabled] = useState(false);
-  const [playedIds, setPlayedIds] = useState(() => new Set());
+  const [autoVolumeEnabled, setAutoVolumeEnabled] = useState(true);
+  const [playedIds, setPlayedIds] = useState(() => {
+    const saved = readJsonStorage(DJ_PLAYED_IDS_KEY, []);
+    return new Set(Array.isArray(saved) ? saved : []);
+  });
   const [djError, setDjError] = useState('');
 
   const audioRef = useRef(null);
   const activeUrlRef = useRef('');
   const fadeFrameRef = useRef(null);
 
-  const queue = useMemo(() => {
-    const q = search.trim().toLowerCase();
+  // Web Audio API para nivelamento automático de volume (Compressor + Makeup Gain sem distorção)
+  const audioGraphRef = useRef(null);
+
+  // Carrega quais músicas já estão salvas permanentemente no IndexedDB ao abrir
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const offlineKeys = await listOfflineCachedKeys();
+      if (!active) return;
+      setCachedIds((prev) => {
+        const next = new Set(prev);
+        submissions.forEach((s) => {
+          const key = String(s.file_id || s.id);
+          if (offlineKeys.has(key) || isAudioBlobCached(key)) {
+            next.add(s.id);
+          }
+        });
+        return next;
+      });
+    })();
+    return () => {
+      active = false;
+    };
+  }, [submissions]);
+
+  // Monitora conexão de internet em tempo real para exibir indicador tranquilizador no salão
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Persiste "Já tocou", modo da fila e ordem do cerimonial para não perder nada se der F5
+  useEffect(() => {
+    try {
+      localStorage.setItem(DJ_PLAYED_IDS_KEY, JSON.stringify(Array.from(playedIds)));
+    } catch {
+      // ignora
+    }
+  }, [playedIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DJ_QUEUE_MODE_KEY, JSON.stringify(queueMode));
+    } catch {
+      // ignora
+    }
+  }, [queueMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DJ_CUSTOM_ORDER_KEY, JSON.stringify(customOrders));
+    } catch {
+      // ignora
+    }
+  }, [customOrders]);
+
+  const scopeKey = selectedLocation.toUpperCase();
+
+  // Lista base filtrada por local (antes do filtro de texto)
+  const scopedAlphaList = useMemo(() => {
     return submissions
       .filter((item) => {
-        const locOk =
-          selectedLocation === 'ALL' ||
-          String(item.location || '').toLowerCase() === selectedLocation.toLowerCase();
-        if (!locOk) return false;
-        if (!q) return true;
         return (
-          item.student_name.toLowerCase().includes(q) ||
-          item.download_filename.toLowerCase().includes(q)
+          selectedLocation === 'ALL' ||
+          String(item.location || '').toLowerCase() === selectedLocation.toLowerCase()
         );
       })
       .sort((a, b) => a.student_name.localeCompare(b.student_name, 'pt-BR'));
-  }, [submissions, selectedLocation, search]);
+  }, [submissions, selectedLocation]);
+
+  // Lista ordenada conforme o modo escolhido (Alfabética A-Z vs Roteiro do Cerimonial)
+  const orderedScopedList = useMemo(() => {
+    if (queueMode !== 'ceremony') return scopedAlphaList;
+    const savedIds = customOrders[scopeKey];
+    if (!Array.isArray(savedIds) || savedIds.length === 0) return scopedAlphaList;
+
+    const indexMap = new Map();
+    savedIds.forEach((id, idx) => indexMap.set(id, idx));
+
+    return [...scopedAlphaList].sort((a, b) => {
+      const ia = indexMap.has(a.id) ? indexMap.get(a.id) : 999999;
+      const ib = indexMap.has(b.id) ? indexMap.get(b.id) : 999999;
+      if (ia !== ib) return ia - ib;
+      return a.student_name.localeCompare(b.student_name, 'pt-BR');
+    });
+  }, [scopedAlphaList, queueMode, customOrders, scopeKey]);
+
+  const queue = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return orderedScopedList;
+    return orderedScopedList.filter(
+      (item) =>
+        item.student_name.toLowerCase().includes(q) ||
+        item.download_filename.toLowerCase().includes(q)
+    );
+  }, [orderedScopedList, search]);
 
   useEffect(() => {
     return () => {
       cancelFade();
       if (audioRef.current) audioRef.current.pause();
       if (activeUrlRef.current) URL.revokeObjectURL(activeUrlRef.current);
+      if (audioGraphRef.current?.ctx) {
+        audioGraphRef.current.ctx.close().catch(() => {});
+      }
     };
   }, []);
 
-  // Atalhos de teclado para operação ao vivo (Espaço = Play/Pause, F = Fade Out, R = Reiniciar, L = Loop)
+  // Sincroniza nós de Auto-Volume quando o operador liga/desliga durante a música
+  useEffect(() => {
+    const graph = audioGraphRef.current;
+    if (!graph) return;
+    applyAutoVolumeRouting(graph, autoVolumeEnabled);
+  }, [autoVolumeEnabled]);
+
+  function ensureAudioLevelerGraph() {
+    if (audioGraphRef.current) {
+      if (audioGraphRef.current.ctx.state === 'suspended') {
+        audioGraphRef.current.ctx.resume().catch(() => {});
+      }
+      return audioGraphRef.current;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx || !audioRef.current) return null;
+
+    try {
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaElementSource(audioRef.current);
+
+      const preGain = ctx.createGain();
+      const compressor = ctx.createDynamicsCompressor();
+      // Ajuste suave de broadcast/PA: levanta músicas baixas e segura picos fortes
+      compressor.threshold.value = -20;
+      compressor.knee.value = 14;
+      compressor.ratio.value = 4.5;
+      compressor.attack.value = 0.004;
+      compressor.release.value = 0.24;
+
+      const bypassGain = ctx.createGain();
+      const activeGain = ctx.createGain();
+
+      source.connect(bypassGain);
+      bypassGain.connect(ctx.destination);
+
+      source.connect(preGain);
+      preGain.connect(compressor);
+      compressor.connect(activeGain);
+      activeGain.connect(ctx.destination);
+
+      const graph = { ctx, source, preGain, compressor, bypassGain, activeGain };
+      applyAutoVolumeRouting(graph, autoVolumeEnabled);
+      audioGraphRef.current = graph;
+      return graph;
+    } catch {
+      return null;
+    }
+  }
+
+  function applyAutoVolumeRouting(graph, enabled) {
+    if (!graph) return;
+    if (enabled) {
+      graph.preGain.gain.value = 1.42; // +3 dB para levantar faixas gravadas baixas
+      graph.activeGain.gain.value = 1.0;
+      graph.bypassGain.gain.value = 0.0;
+    } else {
+      graph.preGain.gain.value = 1.0;
+      graph.activeGain.gain.value = 0.0;
+      graph.bypassGain.gain.value = 1.0;
+    }
+  }
+
+  // Atalhos de teclado para operação ao vivo:
+  // Espaço = Play/Pause | F = Fade Out | R = Reiniciar | L = Loop | N = Auto-Volume | Setas ←/→ = Anterior/Próximo
   useEffect(() => {
     function onKeyDown(e) {
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
@@ -95,6 +290,15 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
       } else if (e.key.toLowerCase() === 'l') {
         e.preventDefault();
         setLoopEnabled((prev) => !prev);
+      } else if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setAutoVolumeEnabled((prev) => !prev);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handlePlayNext();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handlePlayPrev();
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -122,6 +326,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
     setLoadingTrackId(submission.id);
 
     try {
+      ensureAudioLevelerGraph();
       const blob = await downloadSubmissionBlob(submission);
       setCachedIds((prev) => {
         const next = new Set(prev);
@@ -168,7 +373,11 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
         return next;
       });
     } catch (err) {
-      setDjError(err?.message || `Erro ao tocar "${submission.download_filename}".`);
+      setDjError(
+        !isOnline
+          ? `Sem internet e a música de "${submission.student_name}" não foi baixada antes. Conecte-se ao Wi-Fi e clique em "Salvar Pasta Offline".`
+          : err?.message || `Erro ao tocar "${submission.download_filename}".`
+      );
     } finally {
       setLoadingTrackId(null);
     }
@@ -177,6 +386,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
   function togglePlayPause() {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
+    ensureAudioLevelerGraph();
     cancelFade();
     audio.volume = volume;
     if (audio.paused) {
@@ -201,6 +411,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
   function handleRestartAtStartPoint() {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
+    ensureAudioLevelerGraph();
     cancelFade();
     audio.volume = volume;
     audio.currentTime = getStartSeconds(currentTrack);
@@ -247,6 +458,55 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
     if (nextItem) playSubmission(nextItem);
   }
 
+  function handlePlayPrev() {
+    if (queue.length === 0) return;
+    if (!currentTrack) {
+      playSubmission(queue[0]);
+      return;
+    }
+    const idx = queue.findIndex((item) => item.id === currentTrack.id);
+    const prevIdx = idx <= 0 ? queue.length - 1 : idx - 1;
+    const prevItem = queue[prevIdx];
+    if (prevItem) playSubmission(prevItem);
+  }
+
+  function moveItemInCeremonyOrder(itemId, direction) {
+    const currentIds = orderedScopedList.map((item) => item.id);
+    const idx = currentIds.indexOf(itemId);
+    if (idx === -1) return;
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= currentIds.length) return;
+
+    const nextIds = [...currentIds];
+    const [moved] = nextIds.splice(idx, 1);
+    nextIds.splice(targetIdx, 0, moved);
+    setQueueMode('ceremony');
+    setCustomOrders((prev) => ({ ...prev, [scopeKey]: nextIds }));
+  }
+
+  function reorderByDragDrop(sourceId, targetId) {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const currentIds = orderedScopedList.map((item) => item.id);
+    const fromIdx = currentIds.indexOf(sourceId);
+    const toIdx = currentIds.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const nextIds = [...currentIds];
+    const [moved] = nextIds.splice(fromIdx, 1);
+    nextIds.splice(toIdx, 0, moved);
+    setQueueMode('ceremony');
+    setCustomOrders((prev) => ({ ...prev, [scopeKey]: nextIds }));
+  }
+
+  function handleResetCeremonyOrder() {
+    setCustomOrders((prev) => {
+      const copy = { ...prev };
+      delete copy[scopeKey];
+      return copy;
+    });
+    setQueueMode('alpha');
+  }
+
   async function handlePreloadAll() {
     const missing = queue.filter((item) => !cachedIds.has(item.id));
     if (missing.length === 0) return;
@@ -272,7 +532,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
             return next;
           });
         } catch (err) {
-          setDjError(err?.message || `Erro ao pré-carregar "${item.download_filename}".`);
+          setDjError(err?.message || `Erro ao salvar offline "${item.download_filename}".`);
         } finally {
           done += 1;
           setPreloadProgress({ done, total: missing.length });
@@ -284,8 +544,26 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
     setPreloading(false);
   }
 
+  async function handleClearOfflineCache() {
+    const ok = window.confirm(
+      'Limpar as músicas salvas offline neste navegador? (Os arquivos continuam intactos no Google Drive.)'
+    );
+    if (!ok) return;
+    await clearAllOfflineAudioBlobs();
+    setCachedIds(new Set());
+  }
+
   const readyInQueue = queue.filter((item) => cachedIds.has(item.id)).length;
   const currentStartText = normalizeStartTimeDisplay(currentTrack?.start_time);
+
+  // Calcula quem é o próximo formando na fila para orientar o operador de som
+  const nextUpTrack = useMemo(() => {
+    if (queue.length === 0) return null;
+    if (!currentTrack) return queue[0];
+    const idx = queue.findIndex((item) => item.id === currentTrack.id);
+    if (idx === -1) return queue[0];
+    return queue[(idx + 1) % queue.length] || null;
+  }, [queue, currentTrack]);
 
   return (
     <main className="admin-shell">
@@ -309,11 +587,18 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
 
       <header className="admin-topbar">
         <div className="admin-brand">
-          <h1>Modo Mesa de Som (Ao Vivo)</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h1>Modo Mesa de Som (Ao Vivo)</h1>
+            <span className={`dj-net-pill ${isOnline ? 'online' : 'offline'}`}>
+              {isOnline ? <Wifi size={12} /> : <WifiOff size={12} />}
+              <span>{isOnline ? 'Online' : 'Modo 100% Offline'}</span>
+            </span>
+          </div>
           <div className="admin-brand-sub">
             <span>
               Atalhos: <strong>Espaço</strong> Play/Pause • <strong>F</strong> Fade Out •{' '}
-              <strong>R</strong> Reiniciar • <strong>L</strong> Loop
+              <strong>R</strong> Reiniciar • <strong>L</strong> Loop • <strong>N</strong>{' '}
+              Auto-Volume • <strong>← / →</strong> Fila
             </span>
           </div>
         </div>
@@ -322,18 +607,36 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={preloading || queue.length === 0 || readyInQueue === queue.length}
+            disabled={preloading || queue.length === 0 || readyInQueue === queue.length || !isOnline}
             onClick={handlePreloadAll}
+            title="Salva permanentemente no navegador (IndexedDB) para tocar mesmo sem internet no salão"
           >
-            <Download size={15} />
+            {readyInQueue === queue.length && queue.length > 0 ? (
+              <HardDriveDownload size={15} />
+            ) : (
+              <Download size={15} />
+            )}
             <span>
               {preloading
-                ? `Pré-carregando (${preloadProgress.done}/${preloadProgress.total})...`
+                ? `Salvando offline (${preloadProgress.done}/${preloadProgress.total})...`
                 : readyInQueue === queue.length && queue.length > 0
-                  ? 'Todas Prontas Offline ⚡'
-                  : `Pré-carregar Pasta (${readyInQueue}/${queue.length})`}
+                  ? 'Todas Salvas Offline 💾'
+                  : `Salvar Pasta Offline (${readyInQueue}/${queue.length})`}
             </span>
           </button>
+
+          {cachedIds.size > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              title="Liberar espaço do cache offline deste navegador"
+              onClick={handleClearOfflineCache}
+            >
+              <Trash2 size={14} />
+              <span>Limpar Offline</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -376,6 +679,12 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
                     </span>
                   </>
                 )}
+              </div>
+            )}
+            {nextUpTrack && nextUpTrack.id !== currentTrack?.id && (
+              <div className="dj-next-up-hint">
+                <span>Próximo na fila (→):</span>
+                <strong>{nextUpTrack.student_name}</strong>
               </div>
             )}
           </div>
@@ -455,6 +764,17 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
 
           <button
             type="button"
+            className={`btn ${autoVolumeEnabled ? 'btn-reviewed' : 'btn-secondary'}`}
+            aria-pressed={autoVolumeEnabled}
+            title="Nivela músicas baixas e segura picos fortes automaticamente (atalho: N)"
+            onClick={() => setAutoVolumeEnabled((prev) => !prev)}
+          >
+            <Sliders size={15} />
+            <span>{autoVolumeEnabled ? 'Auto-Volume: Ligado' : 'Auto-Volume: Off'}</span>
+          </button>
+
+          <button
+            type="button"
             className="btn btn-secondary"
             disabled={!currentTrack}
             onClick={handleRestartAtStartPoint}
@@ -477,54 +797,100 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
             type="button"
             className="btn btn-secondary"
             disabled={queue.length === 0}
+            onClick={handlePlayPrev}
+            title="Formando anterior na fila (Seta ←)"
+          >
+            <SkipBack size={16} />
+            <span>Anterior</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={queue.length === 0}
             onClick={handlePlayNext}
+            title="Próximo formando na fila (Seta →)"
           >
             <SkipForward size={16} />
-            <span>Próximo Formando</span>
+            <span>Próximo (→)</span>
           </button>
         </div>
       </section>
 
-      {/* Filtros da Fila */}
-      <div className="location-tabs" role="tablist">
-        <button
-          type="button"
-          className={`location-tab ${selectedLocation === 'ALL' ? 'active' : ''}`}
-          onClick={() => setSelectedLocation('ALL')}
-        >
-          <span>Todos</span>
-          <span className="location-tab-count">{submissions.length}</span>
-        </button>
-        {allLocations.map((loc) => {
-          const count = submissions.filter(
-            (s) => String(s.location || '').toLowerCase() === loc.toLowerCase()
-          ).length;
-          return (
+      {/* Filtros da Fila + Alternador Ordem A-Z vs Roteiro do Cerimonial */}
+      <div className="dj-queue-toolbar">
+        <div className="location-tabs" role="tablist" style={{ marginBottom: 0 }}>
+          <button
+            type="button"
+            className={`location-tab ${selectedLocation === 'ALL' ? 'active' : ''}`}
+            onClick={() => setSelectedLocation('ALL')}
+          >
+            <span>Todos</span>
+            <span className="location-tab-count">{submissions.length}</span>
+          </button>
+          {allLocations.map((loc) => {
+            const count = submissions.filter(
+              (s) => String(s.location || '').toLowerCase() === loc.toLowerCase()
+            ).length;
+            return (
+              <button
+                key={loc}
+                type="button"
+                className={`location-tab ${selectedLocation === loc ? 'active' : ''}`}
+                onClick={() => setSelectedLocation(loc)}
+              >
+                <Folder size={14} />
+                <span>{loc}</span>
+                <span className="location-tab-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="dj-order-controls">
+          <button
+            type="button"
+            className={`btn btn-sm ${queueMode === 'alpha' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setQueueMode('alpha')}
+          >
+            <span>Ordem A–Z</span>
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${queueMode === 'ceremony' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setQueueMode('ceremony')}
+            title="Arraste os cartões ou use as setas ↑↓ para montar a sequência exata do cerimonial"
+          >
+            <ListOrdered size={14} />
+            <span>Roteiro Cerimonial</span>
+          </button>
+          {queueMode === 'ceremony' && customOrders[scopeKey] && (
             <button
-              key={loc}
               type="button"
-              className={`location-tab ${selectedLocation === loc ? 'active' : ''}`}
-              onClick={() => setSelectedLocation(loc)}
+              className="btn btn-ghost btn-sm"
+              onClick={handleResetCeremonyOrder}
             >
-              <Folder size={14} />
-              <span>{loc}</span>
-              <span className="location-tab-count">{count}</span>
+              Resetar A–Z
             </button>
-          );
-        })}
+          )}
+        </div>
       </div>
 
       <div style={{ marginBottom: 14 }}>
         <input
           type="search"
           className="input-control"
-          placeholder="Buscar formando na fila de chamada..."
+          placeholder={
+            queueMode === 'ceremony'
+              ? 'Buscar formando na fila (arraste os cartões ou use ↑↓ para ordenar o cerimonial)...'
+              : 'Buscar formando na fila de chamada...'
+          }
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
 
-      {/* Grade de Cartões Clicáveis em Ordem Alfabética */}
+      {/* Grade de Cartões Clicáveis */}
       <section className="dj-queue-grid">
         {queue.map((item, idx) => {
           const isCurrent = currentTrack?.id === item.id;
@@ -533,22 +899,73 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
           const hasPlayed = playedIds.has(item.id);
           const startText = normalizeStartTimeDisplay(item.start_time);
           const durText = normalizeDurationDisplay(item.duration_formatted);
+          const canReorder = queueMode === 'ceremony' && !search.trim();
 
           return (
-            <button
+            <div
               key={item.id}
-              type="button"
-              className={`dj-pad ${isCurrent ? 'active' : ''} ${hasPlayed && !isCurrent ? 'played' : ''}`}
-              disabled={isLoading}
-              onClick={() => playSubmission(item)}
+              role="button"
+              tabIndex={0}
+              draggable={canReorder}
+              onDragStart={() => {
+                if (canReorder) setDraggedId(item.id);
+              }}
+              onDragOver={(e) => {
+                if (canReorder) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (canReorder && draggedId) {
+                  reorderByDragDrop(draggedId, item.id);
+                  setDraggedId(null);
+                }
+              }}
+              onDragEnd={() => setDraggedId(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isLoading) {
+                  playSubmission(item);
+                }
+              }}
+              onClick={() => {
+                if (!isLoading) playSubmission(item);
+              }}
+              className={`dj-pad ${isCurrent ? 'active' : ''} ${hasPlayed && !isCurrent ? 'played' : ''} ${draggedId === item.id ? 'dragging' : ''}`}
             >
               <div className="dj-pad-top">
-                <span className="dj-pad-index">#{idx + 1}</span>
+                <span className="dj-pad-index">
+                  {canReorder && <GripVertical size={12} style={{ opacity: 0.6 }} />}#{idx + 1}
+                </span>
+
                 <div className="dj-pad-badges">
+                  {canReorder && (
+                    <span className="dj-reorder-btns" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className="dj-mini-order-btn"
+                        disabled={idx === 0}
+                        title="Subir na fila do cerimonial"
+                        onClick={() => moveItemInCeremonyOrder(item.id, -1)}
+                      >
+                        <ArrowUp size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="dj-mini-order-btn"
+                        disabled={idx === queue.length - 1}
+                        title="Descer na fila do cerimonial"
+                        onClick={() => moveItemInCeremonyOrder(item.id, 1)}
+                      >
+                        <ArrowDown size={12} />
+                      </button>
+                    </span>
+                  )}
                   {isReady && (
-                    <span className="dj-ready-tag" title="Pré-carregada em memória (toca sem delay)">
-                      <Zap size={11} />
-                      Pronta
+                    <span
+                      className="dj-ready-tag"
+                      title="Salva permanentemente no navegador — toca 0ms mesmo sem internet!"
+                    >
+                      <HardDriveDownload size={11} />
+                      Offline
                     </span>
                   )}
                   {hasPlayed && (
@@ -581,7 +998,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
                       ? `▶ Tocar a partir de ${startText}`
                       : '▶ Tocar agora'}
               </div>
-            </button>
+            </div>
           );
         })}
       </section>

@@ -471,11 +471,38 @@ export function formatDateBR(isoString) {
   }).format(date);
 }
 
-export function buildWhatsAppLink(phone) {
+export function buildWhatsAppLink(phone, message = '') {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return '#';
   const full = digits.startsWith('55') ? digits : `55${digits}`;
-  return `https://wa.me/${full}`;
+  const base = `https://wa.me/${full}`;
+  const cleanMsg = String(message || '').trim();
+  return cleanMsg ? `${base}?text=${encodeURIComponent(cleanMsg)}` : base;
+}
+
+export function normalizeNameForComparison(name) {
+  return String(name || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(da|de|do|das|dos|e)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeSongTitleForComparison(filename) {
+  return stripFileExtension(String(filename || ''))
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(
+      /\b(official|oficial|video|clipe|audio|lyrics|letra|hd|4k|mp3cut|cortada|cortado|trecho|download|youtube)\b/g,
+      ' '
+    )
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function slugify(text) {
