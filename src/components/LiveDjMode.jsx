@@ -6,6 +6,7 @@ import {
   Folder,
   Pause,
   Play,
+  Repeat,
   RotateCcw,
   Scissors,
   SkipForward,
@@ -45,6 +46,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
+  const [loopEnabled, setLoopEnabled] = useState(false);
   const [playedIds, setPlayedIds] = useState(() => new Set());
   const [djError, setDjError] = useState('');
 
@@ -77,7 +79,7 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
     };
   }, []);
 
-  // Atalhos de teclado para operação ao vivo (Espaço = Play/Pause, F = Fade Out, R = Reiniciar no trecho)
+  // Atalhos de teclado para operação ao vivo (Espaço = Play/Pause, F = Fade Out, R = Reiniciar, L = Loop)
   useEffect(() => {
     function onKeyDown(e) {
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
@@ -90,6 +92,9 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
       } else if (e.key.toLowerCase() === 'r') {
         e.preventDefault();
         handleRestartAtStartPoint();
+      } else if (e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        setLoopEnabled((prev) => !prev);
       }
     }
     window.addEventListener('keydown', onKeyDown);
@@ -288,7 +293,16 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
         ref={audioRef}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onEnded={() => setIsPlaying(false)}
+        onEnded={() => {
+          if (loopEnabled && currentTrack && audioRef.current) {
+            audioRef.current.currentTime = getStartSeconds(currentTrack);
+            audioRef.current.volume = volume;
+            audioRef.current.play().catch(() => {});
+            setIsPlaying(true);
+          } else {
+            setIsPlaying(false);
+          }
+        }}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
       />
@@ -298,8 +312,8 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
           <h1>Modo Mesa de Som (Ao Vivo)</h1>
           <div className="admin-brand-sub">
             <span>
-              Atalhos: <strong>Espaço</strong> Play/Pause • <strong>F</strong> Fade Out suave •{' '}
-              <strong>R</strong> Reiniciar no trecho
+              Atalhos: <strong>Espaço</strong> Play/Pause • <strong>F</strong> Fade Out •{' '}
+              <strong>R</strong> Reiniciar • <strong>L</strong> Loop
             </span>
           </div>
         </div>
@@ -426,6 +440,17 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
           >
             <VolumeX size={16} />
             <span>{isFading ? 'Abaixando som...' : 'Fade Out Suave (2,5s)'}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`btn ${loopEnabled ? 'btn-playing' : 'btn-secondary'}`}
+            aria-pressed={loopEnabled}
+            title="Repetir automaticamente a música ao chegar no final (atalho: L)"
+            onClick={() => setLoopEnabled((prev) => !prev)}
+          >
+            <Repeat size={16} />
+            <span>{loopEnabled ? 'Loop: Ligado' : 'Loop: Desligado'}</span>
           </button>
 
           <button

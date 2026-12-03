@@ -63,6 +63,7 @@ import {
 } from '../utils/audioUtils.js';
 
 const LiveDjMode = lazy(() => import('./LiveDjMode.jsx'));
+const AudioTrimmerModal = lazy(() => import('./AudioTrimmerModal.jsx'));
 
 function toDateTimeLocalValue(iso) {
   if (!iso) return '';
@@ -123,8 +124,10 @@ export default function AdminPanel({ onBackToForm }) {
   const [draftClosedMessage, setDraftClosedMessage] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
 
-  // Modo Mesa de Som / DJ e Modal de Configurações
+  // Modo Mesa de Som / DJ, Cortador de Áudio e Modal de Configurações
   const [djModeOpen, setDjModeOpen] = useState(false);
+  const [trimmerTarget, setTrimmerTarget] = useState(null);
+  const [autoTrimOnDownload, setAutoTrimOnDownload] = useState(true);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState(null);
   const [newLocationInput, setNewLocationInput] = useState('');
@@ -487,12 +490,49 @@ export default function AdminPanel({ onBackToForm }) {
     }
   }
 
+  async function prepareDownloadBlobAndName(submission, shouldAutoTrim) {
+    const rawBlob = await downloadSubmissionBlob(submission);
+    const startText = normalizeStartTimeDisplay(submission.start_time);
+
+    if (shouldAutoTrim && startText) {
+      const parsed = parseStartTimeInput(startText);
+      if (parsed.valid && parsed.seconds > 0) {
+        const { trimBlobFromStartTime } = await import('../utils/audioTrimmer.js');
+        const cutBlob = await trimBlobFromStartTime(rawBlob, {
+          startSec: parsed.seconds,
+          fadeInSec: 0.3,
+          fadeOutSec: 0
+        });
+        return {
+          blob: cutBlob,
+          filename: `${stripFileExtension(submission.download_filename)}.wav`,
+          wasTrimmed: true
+        };
+      }
+    }
+
+    return {
+      blob: rawBlob,
+      filename: submission.download_filename,
+      wasTrimmed: false
+    };
+  }
+
   async function handleDownloadSingle(submission) {
     setAlertState(null);
     setBusyRowId(submission.id);
     try {
-      const blob = await downloadSubmissionBlob(submission);
-      triggerBrowserDownload(blob, submission.download_filename);
+      const { blob, filename, wasTrimmed } = await prepareDownloadBlobAndName(
+        submission,
+        autoTrimOnDownload
+      );
+      triggerBrowserDownload(blob, filename);
+      if (wasTrimmed) {
+        setAlertState({
+          type: 'success',
+          text: `"${filename}" baixada já cortada a partir de ${normalizeStartTimeDisplay(submission.start_time)}!`
+        });
+      }
     } catch (err) {
       setAlertState({ type: 'error', text: err?.message || 'Erro ao baixar música.' });
     } finally {
@@ -684,15 +724,15 @@ export default function AdminPanel({ onBackToForm }) {
           const index = cursor;
           cursor += 1;
           const item = filteredSubmissions[index];
-          const blob = await downloadSubmissionBlob(item);
+          const { blob, filename } = await prepareDownloadBlobAndName(item, autoTrimOnDownload);
           const zipPath = organizeInSubfolders
-            ? `${item.location || 'Geral'}/${item.download_filename}`
-            : item.download_filename;
+            ? `${item.location || 'Geral'}/${filename}`
+            : filename;
           zip.file(zipPath, blob);
           completed += 1;
           setZipProgress({
             percent: Math.round((completed / total) * 85),
-            label: `Baixadas ${completed} de ${total}: ${item.location} / ${item.download_filename}`
+            label: `Processadas ${completed} de ${total}: ${item.location} / ${filename}`
           });
         }
       }
@@ -1134,6 +1174,18 @@ export default function AdminPanel({ onBackToForm }) {
           </div>
 
           <div className="toolbar-right">
+            <label
+              className="autotrim-toggle"
+              title="Quando ativado, músicas com minuto de entrada informado já baixam cortadas a partir daquele segundo"
+            >
+              <input
+                type="checkbox"
+                checked={autoTrimOnDownload}
+                onChange={(e) => setAutoTrimOnDownload(e.target.checked)}
+              />
+              <Scissors size={14} />
+              <span>Cortar no trecho ao baixar</span>
+            </label>
             <button
               type="button"
               className="btn btn-secondary"
@@ -1313,12 +1365,33 @@ export default function AdminPanel({ onBackToForm }) {
                           </button>
                           <button
                             type="button"
+                            className={`btn btn-sm btn-icon ${startTime ? 'btn-trim-highlight' : 'btn-secondary'}`}
+                            disabled={isBusy}
+                            title={
+                              startTime
+                                ? `Abrir cortador visual (início sugerido: ${startTime})`
+                                : 'Abrir cortador visual de áudio'
+                            }
+                            onClick={() => {
+                              closePlayer();
+                              setTrimmerTarget(item);
+                            }}
+                          >
+                            <Scissors size={14} />
+                          </button>
+                          <button
+                            type="button"
                             className="btn btn-primary btn-sm"
                             disabled={isBusy}
+                            title={
+                              autoTrimOnDownload && startTime
+                                ? `Baixar já cortada a partir de ${startTime}`
+                                : 'Baixar arquivo original'
+                            }
                             onClick={() => handleDownloadSingle(item)}
                           >
                             <Download size={13} />
-                            <span>Baixar</span>
+                            <span>{autoTrimOnDownload && startTime ? 'Baixar ✂' : 'Baixar'}</span>
                           </button>
                           <button
                             type="button"
@@ -1404,6 +1477,23 @@ export default function AdminPanel({ onBackToForm }) {
             <X size={18} />
           </button>
         </div>
+      )}
+
+      {/* Modal Cortador Visual de Áudio (lazy) */}
+      {trimmerTarget && (
+        <Suspense
+          fallback={
+            <div className="modal-backdrop">
+              <div className="modal-card" style={{ textAlign: 'center' }}>
+                <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                  Carregando cortador de áudio...
+                </p>
+              </div>
+            </div>
+          }
+        >
+          <AudioTrimmerModal submission={trimmerTarget} onClose={() => setTrimmerTarget(null)} />
+        </Suspense>
       )}
 
       {/* Modal de Configurações Gerais (Evento, Logo, Locais, Prazo Automático e E-mail) */}

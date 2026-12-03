@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  ExternalLink,
   FolderOpen,
   GraduationCap,
   Info,
@@ -74,6 +75,7 @@ export default function StudentForm({ onOpenAdmin }) {
   );
   const [studentName, setStudentName] = useState('');
   const [phone, setPhone] = useState('');
+  const [startMode, setStartMode] = useState('beginning'); // 'beginning' | 'custom'
   const [startTimeInput, setStartTimeInput] = useState('');
   const [previewCurrentSec, setPreviewCurrentSec] = useState(0);
 
@@ -150,13 +152,6 @@ export default function StudentForm({ onOpenAdmin }) {
     }
   }, [location, siteSettings, nowMs]);
 
-  const selectedLocDeadline = location
-    ? getEffectiveDeadlineForLocation(siteSettings, location)
-    : '';
-  const selectedCountdown = selectedLocDeadline
-    ? formatCountdownBR(selectedLocDeadline, nowMs)
-    : null;
-
   const formatsLabel = APP_CONFIG.allowedExtensions
     .map((e) => e.replace('.', '').toUpperCase())
     .join(', ');
@@ -218,6 +213,7 @@ export default function StudentForm({ onOpenAdmin }) {
     setSelectedFile(null);
     setAudioMeta(null);
     setPreviewCurrentSec(0);
+    setStartMode('beginning');
     setStartTimeInput('');
     precomputedShaRef.current = { file: null, promise: null };
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -290,10 +286,22 @@ export default function StudentForm({ onOpenAdmin }) {
       return;
     }
 
-    const parsedStart = parseStartTimeInput(startTimeInput, audioMeta.durationSeconds);
-    if (!parsedStart.valid) {
-      setErrorMsg(parsedStart.error);
-      return;
+    let finalStartFormatted = '';
+    if (startMode === 'custom') {
+      if (!startTimeInput.trim()) {
+        setErrorMsg('Informe o minuto de entrada da música (ex.: 0:45) ou escolha "Começar do início".');
+        return;
+      }
+      const parsedStart = parseStartTimeInput(startTimeInput, audioMeta.durationSeconds);
+      if (!parsedStart.valid) {
+        setErrorMsg(parsedStart.error);
+        return;
+      }
+      if (parsedStart.seconds <= 0) {
+        setErrorMsg('Para começar em 00:00, selecione a opção "Começar do início".');
+        return;
+      }
+      finalStartFormatted = parsedStart.formatted;
     }
 
     setIsSubmitting(true);
@@ -312,7 +320,7 @@ export default function StudentForm({ onOpenAdmin }) {
         file: selectedFile,
         durationSeconds: audioMeta.durationSeconds,
         durationFormatted: audioMeta.durationFormatted,
-        startTime: parsedStart.formatted,
+        startTime: finalStartFormatted,
         precomputedSha256,
         onProgress: (percent, label, stage = 'uploading') => {
           setProgress({ percent, label: label || 'Enviando música...', stage });
@@ -370,49 +378,14 @@ export default function StudentForm({ onOpenAdmin }) {
               </div>
             ) : (
               <div className="hero-icon">
-                <GraduationCap size={22} />
+                <GraduationCap size={24} />
               </div>
             )}
             <h1 className="hero-title">{siteSettings.eventName}</h1>
             <p className="hero-subtitle">{siteSettings.eventSubtitle}</p>
-
-            {isOpenNow && selectedCountdown && !selectedCountdown.expired && (
-              <div className="deadline-pill">
-                <CalendarClock size={14} />
-                <span>
-                  <strong>{location}:</strong> prazo até{' '}
-                  <strong>{formatDateBR(selectedLocDeadline)}</strong> • faltam{' '}
-                  <strong>{selectedCountdown.text}</strong>
-                </span>
-              </div>
-            )}
-
-            {isOpenNow && !location && hasAnyDeadline && (
-              <div className="deadline-pill-list">
-                {siteSettings.locations.map((loc) => {
-                  const dl = getEffectiveDeadlineForLocation(siteSettings, loc);
-                  if (!dl) return null;
-                  const cd = formatCountdownBR(dl, nowMs);
-                  return (
-                    <div
-                      key={loc}
-                      className={`deadline-pill ${cd?.expired ? 'expired' : ''}`}
-                    >
-                      <CalendarClock size={13} />
-                      <span>
-                        <strong>{loc}:</strong>{' '}
-                        {cd?.expired
-                          ? 'Prazo encerrado'
-                          : `até ${formatDateBR(dl)} (${cd.text})`}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </header>
 
-          {/* Navegação discreta: Enviar música | Consultar status */}
+          {/* Navegação segmentada limpa: Enviar música | Consultar envio */}
           <div className="public-tabs" role="tablist">
             <button
               type="button"
@@ -421,7 +394,7 @@ export default function StudentForm({ onOpenAdmin }) {
               className={`public-tab ${activeTab === 'send' ? 'active' : ''}`}
               onClick={() => setActiveTab('send')}
             >
-              <Upload size={14} />
+              <Upload size={15} />
               <span>Enviar música</span>
             </button>
             <button
@@ -431,8 +404,8 @@ export default function StudentForm({ onOpenAdmin }) {
               className={`public-tab ${activeTab === 'lookup' ? 'active' : ''}`}
               onClick={() => setActiveTab('lookup')}
             >
-              <Search size={14} />
-              <span>Já enviei (consultar status)</span>
+              <Search size={15} />
+              <span>Consultar envio</span>
             </button>
           </div>
 
@@ -614,10 +587,46 @@ export default function StudentForm({ onOpenAdmin }) {
                   </div>
                 ) : (
                   <form onSubmit={handleSubmit} noValidate>
-                    {/* Campo Local / Pasta — sempre exibe a data de fechamento de cada local e desativa ao encerrar */}
+                    {/* Instruções rápidas e organizadas */}
+                    <div className="instructions-box">
+                      <div className="instructions-header">
+                        <div className="instructions-title">
+                          <Info size={15} />
+                          <span>Instruções rápidas</span>
+                        </div>
+                        <a
+                          href="https://mp3cut.net/pt/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mp3cut-pill"
+                        >
+                          <Scissors size={12} />
+                          <span>Cortar no MP3Cut</span>
+                          <ExternalLink size={11} />
+                        </a>
+                      </div>
+                      <div className="instructions-grid">
+                        <div className="instruction-item">
+                          <span className="instruction-num">1</span>
+                          <span>Respeite o prazo de fechamento do seu local abaixo.</span>
+                        </div>
+                        <div className="instruction-item">
+                          <span className="instruction-num">2</span>
+                          <span>
+                            Envie já cortada ou envie inteira indicando o minuto de início.
+                          </span>
+                        </div>
+                        <div className="instruction-item">
+                          <span className="instruction-num">3</span>
+                          <span>Combine no grupo da turma para não repetir músicas.</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Campo Local / Pasta — cartões espaçosos e responsivos */}
                     <div className="field-group">
                       <label className="field-label" htmlFor="locationSelect">
-                        <span>Local da formatura (Pasta)</span>
+                        <span>Local da formatura</span>
                         <span className="field-hint">Obrigatório</span>
                       </label>
 
@@ -646,16 +655,16 @@ export default function StudentForm({ onOpenAdmin }) {
                                   setErrorMsg('');
                                 }}
                               >
+                                <span
+                                  className={`location-pin-box ${isActive ? 'active' : ''} ${!locOpen ? 'closed' : ''}`}
+                                  aria-hidden="true"
+                                >
+                                  {locOpen ? <MapPin size={17} /> : <Lock size={15} />}
+                                </span>
+
                                 <div className="location-card-body">
                                   <div className="location-card-top">
-                                    <span className="location-card-title">
-                                      {locOpen ? (
-                                        <MapPin size={16} style={{ flexShrink: 0 }} />
-                                      ) : (
-                                        <Lock size={15} style={{ flexShrink: 0 }} />
-                                      )}
-                                      <span>{loc}</span>
-                                    </span>
+                                    <span className="location-card-title">{loc}</span>
                                     <span
                                       className={`location-status-badge ${locOpen ? 'open' : 'closed'}`}
                                     >
@@ -666,17 +675,23 @@ export default function StudentForm({ onOpenAdmin }) {
                                   <div className={`location-option-sub ${!locOpen ? 'closed' : ''}`}>
                                     {!locOpen ? (
                                       locDl ? (
-                                        <>Encerrado em {formatDateBR(locDl)}</>
+                                        <span>Encerrado em {formatDateBR(locDl)}</span>
                                       ) : (
-                                        <>Envios encerrados para este local</>
+                                        <span>Envios encerrados</span>
                                       )
                                     ) : locDl ? (
                                       <>
-                                        Fechamento: <strong>{formatDateBR(locDl)}</strong>
-                                        {locCd && !locCd.expired ? ` (${locCd.text})` : ''}
+                                        <span>
+                                          Até <strong>{formatDateBR(locDl)}</strong>
+                                        </span>
+                                        {locCd && !locCd.expired && (
+                                          <span className="location-countdown-tag">
+                                            Restam {locCd.text}
+                                          </span>
+                                        )}
                                       </>
                                     ) : (
-                                      <>Recebendo envios</>
+                                      <span>Envios liberados</span>
                                     )}
                                   </div>
                                 </div>
@@ -891,54 +906,90 @@ export default function StudentForm({ onOpenAdmin }) {
                       )}
                     </div>
 
-                    {/* Campo opcional: Minuto de entrada */}
+                    {/* Escolha clara: Começar do início OU Escolher minuto de entrada */}
                     <div className="field-group">
-                      <label className="field-label" htmlFor="startTimeInput">
-                        <span>Minuto de entrada da música</span>
-                        <span className="field-hint">Opcional</span>
+                      <label className="field-label">
+                        <span>Onde a sua música deve começar?</span>
+                        <span className="field-hint">Obrigatório</span>
                       </label>
-                      <div className="start-time-row">
-                        <input
-                          id="startTimeInput"
-                          type="text"
-                          className="input-control"
-                          placeholder="Ex.: 0:45 (deixe em branco para tocar do início)"
-                          maxLength={8}
-                          value={startTimeInput}
-                          onChange={(e) => {
-                            setStartTimeInput(e.target.value);
+                      <div className="start-mode-grid" role="radiogroup" aria-label="Início da música">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={startMode === 'beginning'}
+                          className={`start-mode-option ${startMode === 'beginning' ? 'active' : ''}`}
+                          onClick={() => {
+                            setStartMode('beginning');
+                            setStartTimeInput('');
                             setErrorMsg('');
                           }}
-                        />
-                        {selectedFile && previewCurrentSec > 0 && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            title="Preencher com o minuto atual do player acima"
-                            onClick={() => {
+                        >
+                          <Play size={15} />
+                          <span>Começar do início (00:00)</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={startMode === 'custom'}
+                          className={`start-mode-option ${startMode === 'custom' ? 'active' : ''}`}
+                          onClick={() => {
+                            setStartMode('custom');
+                            if (!startTimeInput && previewCurrentSec > 0) {
                               setStartTimeInput(formatDuration(previewCurrentSec));
+                            }
+                            setErrorMsg('');
+                          }}
+                        >
+                          <Scissors size={15} />
+                          <span>Escolher de onde começar</span>
+                        </button>
+                      </div>
+
+                      {startMode === 'custom' && (
+                        <div className="start-time-row" style={{ marginTop: 10 }}>
+                          <input
+                            id="startTimeInput"
+                            type="text"
+                            className="input-control"
+                            placeholder="Ex.: 0:45 (minuto e segundo)"
+                            maxLength={8}
+                            value={startTimeInput}
+                            onChange={(e) => {
+                              setStartTimeInput(e.target.value);
                               setErrorMsg('');
                             }}
-                          >
-                            <Scissors size={13} />
-                            <span>Usar {formatDuration(previewCurrentSec)}</span>
-                          </button>
-                        )}
-                        {selectedFile &&
-                          startTimeInput.trim() &&
-                          parsedStartPreview.valid &&
-                          parsedStartPreview.seconds > 0 && (
+                            required
+                          />
+                          {selectedFile && previewCurrentSec > 0 && (
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              title="Ouvir a partir desse minuto"
-                              onClick={handleTestStartPoint}
+                              title="Preencher com o minuto atual do player acima"
+                              onClick={() => {
+                                setStartTimeInput(formatDuration(previewCurrentSec));
+                                setErrorMsg('');
+                              }}
                             >
-                              <Play size={13} />
-                              <span>Testar</span>
+                              <Scissors size={13} />
+                              <span>Usar {formatDuration(previewCurrentSec)}</span>
                             </button>
                           )}
-                      </div>
+                          {selectedFile &&
+                            startTimeInput.trim() &&
+                            parsedStartPreview.valid &&
+                            parsedStartPreview.seconds > 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                title="Ouvir a partir desse minuto"
+                                onClick={handleTestStartPoint}
+                              >
+                                <Play size={13} />
+                                <span>Testar</span>
+                              </button>
+                            )}
+                        </div>
+                      )}
                     </div>
 
                     <button
