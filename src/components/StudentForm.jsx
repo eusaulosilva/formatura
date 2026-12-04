@@ -23,7 +23,8 @@ import {
   Search,
   ShieldCheck,
   Upload,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import { APP_CONFIG } from '../config.js';
 import {
@@ -34,9 +35,14 @@ import {
   getServiceMode,
   isLocationOpenAt,
   replaceStudentSong,
+  startBackgroundPreupload,
   submitStudentSong,
   updateStudentStartTime
 } from '../services/musicService.js';
+import {
+  compressAudioFileForFastUpload,
+  shouldAutoOptimizeAudio
+} from '../utils/mp3Compressor.js';
 import {
   buildProtocolCode,
   buildWhatsAppLink,
@@ -93,6 +99,16 @@ export default function StudentForm({ onOpenAdmin }) {
   const [previewUrl, setPreviewUrl] = useState('');
   const [isDragging, setIsDragging] = useState(false);
 
+  // Modo Turbo 3G: compressão automática para MP3 leve + Pré-Upload em 2º plano
+  const [useOptimizedAudio, setUseOptimizedAudio] = useState(true);
+  const [optState, setOptState] = useState({
+    status: 'idle', // 'idle' | 'compressing' | 'ready' | 'skipped'
+    file: null,
+    savedRatio: 0,
+    pct: 0
+  });
+  const [preuploadRatio, setPreuploadRatio] = useState(0);
+
   const [errorMsg, setErrorMsg] = useState('');
   const [classDuplicateWarning, setClassDuplicateWarning] = useState(null); // { matchedStudent, matchedSong }
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -126,6 +142,10 @@ export default function StudentForm({ onOpenAdmin }) {
   const fileInputRef = useRef(null);
   const previewAudioRef = useRef(null);
   const precomputedShaRef = useRef({ file: null, promise: null });
+  const compressionAbortRef = useRef(null);
+  const compressionPromiseRef = useRef(null);
+  const preuploadHandleRef = useRef(null);
+  const isSubmittingRef = useRef(false);
   const editAudioRef = useRef(null);
   const editShaRef = useRef({ file: null, promise: null });
   const mode = getServiceMode();
@@ -182,6 +202,64 @@ export default function StudentForm({ onOpenAdmin }) {
     };
   }, [previewUrl, editPreviewUrl]);
 
+  useEffect(() => {
+    return () => {
+      if (compressionAbortRef.current) compressionAbortRef.current.abort();
+      if (preuploadHandleRef.current && !isSubmittingRef.current) {
+        preuploadHandleRef.current.abort();
+      }
+    };
+  }, []);
+
+  // Determina qual arquivo efetivo será enviado (versão leve MP3 se disponível e ativada, ou original)
+  const effectiveUploadFile =
+    useOptimizedAudio && optState.status === 'ready' && optState.file
+      ? optState.file
+      : selectedFile;
+
+  // Assim que o local está selecionado e o arquivo final está pronto (não comprimindo),
+  // inicia o PRÉ-UPLOAD em 2º plano enquanto o formando preenche o restante do formulário!
+  useEffect(() => {
+    if (isSubmittingRef.current) return undefined;
+
+    if (
+      !location ||
+      !selectedFile ||
+      !effectiveUploadFile ||
+      (useOptimizedAudio && optState.status === 'compressing')
+    ) {
+      if (preuploadHandleRef.current) {
+        preuploadHandleRef.current.abort();
+        preuploadHandleRef.current = null;
+      }
+      setPreuploadRatio(0);
+      return undefined;
+    }
+
+    // Já está pré-enviando exatamente este arquivo para este local
+    if (
+      preuploadHandleRef.current &&
+      preuploadHandleRef.current.file === effectiveUploadFile &&
+      preuploadHandleRef.current.location.toLowerCase() === location.toLowerCase()
+    ) {
+      return undefined;
+    }
+
+    if (preuploadHandleRef.current) {
+      preuploadHandleRef.current.abort();
+    }
+    setPreuploadRatio(0);
+
+    const handle = startBackgroundPreupload({
+      file: effectiveUploadFile,
+      location,
+      onByteRatio: (r) => setPreuploadRatio(r)
+    });
+    preuploadHandleRef.current = handle;
+
+    return undefined;
+  }, [location, selectedFile, effectiveUploadFile, useOptimizedAudio, optState.status]);
+
   const openLocations = siteSettings.locations.filter((loc) =>
     isLocationOpenAt(siteSettings, loc, nowMs)
   );
@@ -200,7 +278,9 @@ export default function StudentForm({ onOpenAdmin }) {
 
   const filenamePreview = studentName.trim()
     ? `${sanitizeFilenameBase(studentName)}${
-        selectedFile ? getFileExtension(selectedFile.name) || '.mp3' : '.mp3'
+        effectiveUploadFile
+          ? getFileExtension(effectiveUploadFile.name) || '.mp3'
+          : '.mp3'
       }`
     : '';
 
@@ -236,6 +316,13 @@ export default function StudentForm({ onOpenAdmin }) {
     }
 
     if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (compressionAbortRef.current) compressionAbortRef.current.abort();
+    if (preuploadHandleRef.current) {
+      preuploadHandleRef.current.abort();
+      preuploadHandleRef.current = null;
+    }
+    setPreuploadRatio(0);
+
     setSelectedFile(file);
     setAudioMeta({
       durationSeconds: playability.durationSeconds,
@@ -244,14 +331,79 @@ export default function StudentForm({ onOpenAdmin }) {
     setPreviewCurrentSec(0);
     setPreviewUrl(URL.createObjectURL(file));
 
-    precomputedShaRef.current = {
-      file,
-      promise: computeFileSha256(file).catch(() => '')
-    };
+    const shouldCompress = shouldAutoOptimizeAudio(file);
+    setUseOptimizedAudio(shouldCompress);
+
+    if (shouldCompress) {
+      const abortCtrl = new AbortController();
+      compressionAbortRef.current = abortCtrl;
+      setOptState({ status: 'compressing', file: null, savedRatio: 0, pct: 5 });
+
+      const compPromise = (async () => {
+        try {
+          const res = await compressAudioFileForFastUpload(file, {
+            signal: abortCtrl.signal,
+            onProgress: (pct) =>
+              setOptState((prev) =>
+                prev.status === 'compressing' ? { ...prev, pct } : prev
+              )
+          });
+          if (abortCtrl.signal.aborted) return null;
+
+          if (res.wasCompressed && res.file) {
+            precomputedShaRef.current = {
+              file: res.file,
+              promise: computeFileSha256(res.file).catch(() => '')
+            };
+            setOptState({
+              status: 'ready',
+              file: res.file,
+              savedRatio: res.savedRatio,
+              pct: 100
+            });
+            return res.file;
+          }
+          precomputedShaRef.current = {
+            file,
+            promise: computeFileSha256(file).catch(() => '')
+          };
+          setOptState({ status: 'skipped', file: null, savedRatio: 0, pct: 100 });
+          return file;
+        } catch {
+          if (!abortCtrl.signal.aborted) {
+            precomputedShaRef.current = {
+              file,
+              promise: computeFileSha256(file).catch(() => '')
+            };
+            setOptState({ status: 'skipped', file: null, savedRatio: 0, pct: 0 });
+          }
+          return file;
+        }
+      })();
+      compressionPromiseRef.current = compPromise;
+    } else {
+      setOptState({ status: 'skipped', file: null, savedRatio: 0, pct: 0 });
+      compressionPromiseRef.current = null;
+      precomputedShaRef.current = {
+        file,
+        promise: computeFileSha256(file).catch(() => '')
+      };
+    }
   }
 
   function clearFile() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (compressionAbortRef.current) {
+      compressionAbortRef.current.abort();
+      compressionAbortRef.current = null;
+    }
+    if (preuploadHandleRef.current) {
+      preuploadHandleRef.current.abort();
+      preuploadHandleRef.current = null;
+    }
+    compressionPromiseRef.current = null;
+    setOptState({ status: 'idle', file: null, savedRatio: 0, pct: 0 });
+    setPreuploadRatio(0);
     setPreviewUrl('');
     setSelectedFile(null);
     setAudioMeta(null);
@@ -352,30 +504,46 @@ export default function StudentForm({ onOpenAdmin }) {
 
     setClassDuplicateWarning(null);
     setIsSubmitting(true);
-    setProgress({ percent: 10, label: 'Validando áudio...', stage: 'preparing' });
+    isSubmittingRef.current = true;
+    setProgress({ percent: 8, label: 'Preparando áudio otimizado...', stage: 'preparing' });
 
     try {
+      let fileToUpload = effectiveUploadFile || selectedFile;
+      if (useOptimizedAudio && optState.status === 'compressing' && compressionPromiseRef.current) {
+        setProgress({
+          percent: 12,
+          label: 'Otimizando tamanho da música para internet móvel...',
+          stage: 'preparing'
+        });
+        const maybeCompressed = await compressionPromiseRef.current;
+        if (maybeCompressed) fileToUpload = maybeCompressed;
+      }
+
       const precomputedSha256 =
-        precomputedShaRef.current.file === selectedFile && precomputedShaRef.current.promise
+        precomputedShaRef.current.file === fileToUpload && precomputedShaRef.current.promise
           ? await precomputedShaRef.current.promise
-          : '';
+          : await computeFileSha256(fileToUpload);
 
       const savedPhone = phone;
+      const activePreupload = preuploadHandleRef.current;
       const submission = await submitStudentSong({
         studentName,
         phone,
         location,
-        file: selectedFile,
+        file: fileToUpload,
+        originalDisplayFilename: selectedFile.name,
         durationSeconds: audioMeta.durationSeconds,
         durationFormatted: audioMeta.durationFormatted,
         startTime: finalStartFormatted,
         precomputedSha256,
+        preuploadHandle: activePreupload,
         confirmClassDuplicate,
         onProgress: (percent, label, stage = 'uploading') => {
           setProgress({ percent, label: label || 'Enviando música...', stage });
         }
       });
 
+      preuploadHandleRef.current = null;
       setLastSubmittedPhone(savedPhone);
       setSubmittedRecord(submission);
       setCopiedReceipt(false);
@@ -394,6 +562,7 @@ export default function StudentForm({ onOpenAdmin }) {
         setErrorMsg(err?.message || 'Não foi possível enviar a música. Tente novamente.');
       }
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   }
@@ -683,7 +852,9 @@ export default function StudentForm({ onOpenAdmin }) {
 
                 <form className="lookup-form" onSubmit={handleLookupSubmit}>
                   <input
+                    id="lookupQueryInput"
                     type="text"
+                    aria-label="Código de protocolo ou telefone com DDD"
                     className="input-control"
                     placeholder="Ex.: #A1B2C3D4 ou (77) 99999-9999"
                     value={lookupQuery}
@@ -860,11 +1031,12 @@ export default function StudentForm({ onOpenAdmin }) {
                                 )}
 
                                 <div className="field-group" style={{ marginBottom: 12 }}>
-                                  <label className="field-label">
+                                  <label className="field-label" htmlFor="editConfirmPhone">
                                     <span>Confirme seu telefone (segurança)</span>
                                     <span className="field-hint">Com DDD</span>
                                   </label>
                                   <input
+                                    id="editConfirmPhone"
                                     type="tel"
                                     inputMode="numeric"
                                     className="input-control"
@@ -877,11 +1049,12 @@ export default function StudentForm({ onOpenAdmin }) {
 
                                 {editActionMode === 'replace_audio' && (
                                   <div className="field-group" style={{ marginBottom: 12 }}>
-                                    <label className="field-label">
+                                    <label className="field-label" htmlFor="editReplaceAudioFile">
                                       <span>Nova música</span>
                                       <span className="field-hint">Substitui o arquivo anterior</span>
                                     </label>
                                     <input
+                                      id="editReplaceAudioFile"
                                       type="file"
                                       className="input-control"
                                       accept=".mp3,.wav,.m4a,.ogg,audio/*"
@@ -916,10 +1089,14 @@ export default function StudentForm({ onOpenAdmin }) {
                                 )}
 
                                 <div className="field-group" style={{ marginBottom: 12 }}>
-                                  <label className="field-label">
+                                  <div className="field-label" id="editStartModeLabel">
                                     <span>Onde a música deve começar?</span>
-                                  </label>
-                                  <div className="start-mode-grid">
+                                  </div>
+                                  <div
+                                    className="start-mode-grid"
+                                    role="radiogroup"
+                                    aria-labelledby="editStartModeLabel"
+                                  >
                                     <button
                                       type="button"
                                       className={`start-mode-option ${editStartMode === 'beginning' ? 'active' : ''}`}
@@ -949,7 +1126,9 @@ export default function StudentForm({ onOpenAdmin }) {
                                   {editStartMode === 'custom' && (
                                     <div className="start-time-row" style={{ marginTop: 8 }}>
                                       <input
+                                        id="editStartTimeInput"
                                         type="text"
+                                        aria-label="Minuto de início da música"
                                         className="input-control"
                                         placeholder="Ex.: 0:45"
                                         maxLength={8}
@@ -1148,16 +1327,23 @@ export default function StudentForm({ onOpenAdmin }) {
 
                     {/* Campo Local / Pasta — cartões espaçosos e responsivos */}
                     <div className="field-group">
-                      <label className="field-label" htmlFor="locationSelect">
-                        <span>Local da formatura</span>
-                        <span className="field-hint">Obrigatório</span>
-                      </label>
+                      {siteSettings.locations.length <= 6 ? (
+                        <div className="field-label" id="locationGroupLabel">
+                          <span>Local da formatura</span>
+                          <span className="field-hint">Obrigatório</span>
+                        </div>
+                      ) : (
+                        <label className="field-label" htmlFor="locationSelect">
+                          <span>Local da formatura</span>
+                          <span className="field-hint">Obrigatório</span>
+                        </label>
+                      )}
 
                       {siteSettings.locations.length <= 6 ? (
                         <div
                           className="location-grid"
                           role="radiogroup"
-                          aria-label="Local da formatura"
+                          aria-labelledby="locationGroupLabel"
                         >
                           {siteSettings.locations.map((loc) => {
                             const isActive = location === loc;
@@ -1321,12 +1507,21 @@ export default function StudentForm({ onOpenAdmin }) {
 
                     {/* Upload da música */}
                     <div className="field-group">
-                      <label className="field-label" htmlFor="audioFile">
-                        <span>Arquivo da música</span>
-                        <span className="field-hint">
-                          {formatsLabel} • até {APP_CONFIG.maxFileSizeMB} MB
-                        </span>
-                      </label>
+                      {!selectedFile ? (
+                        <label className="field-label" htmlFor="audioFile">
+                          <span>Arquivo da música</span>
+                          <span className="field-hint">
+                            {formatsLabel} • até {APP_CONFIG.maxFileSizeMB} MB
+                          </span>
+                        </label>
+                      ) : (
+                        <div className="field-label">
+                          <span>Arquivo da música</span>
+                          <span className="field-hint">
+                            {formatsLabel} • até {APP_CONFIG.maxFileSizeMB} MB
+                          </span>
+                        </div>
+                      )}
 
                       {!selectedFile ? (
                         <div
@@ -1379,7 +1574,18 @@ export default function StudentForm({ onOpenAdmin }) {
                             <div className="file-meta">
                               <div className="file-name">{selectedFile.name}</div>
                               <div className="file-size-row">
-                                <span>{formatBytes(selectedFile.size)}</span>
+                                <span>
+                                  {useOptimizedAudio && optState.status === 'ready' && optState.file ? (
+                                    <>
+                                      <s style={{ opacity: 0.6 }}>{formatBytes(selectedFile.size)}</s>{' '}
+                                      <strong style={{ color: 'var(--success)' }}>
+                                        {formatBytes(optState.file.size)}
+                                      </strong>
+                                    </>
+                                  ) : (
+                                    formatBytes(selectedFile.size)
+                                  )}
+                                </span>
                                 {audioMeta?.durationFormatted && (
                                   <span className="inline-meta-chip">
                                     <Clock size={12} />
@@ -1401,6 +1607,57 @@ export default function StudentForm({ onOpenAdmin }) {
                               Trocar
                             </button>
                           </div>
+
+                          {/* Indicador de Compressão Turbo 3G + Pré-Upload Antecipado */}
+                          {optState.status === 'compressing' && useOptimizedAudio && (
+                            <div className="turbo-status-pill">
+                              <Zap size={13} />
+                              <span>
+                                Otimizando áudio para envio rápido em 3G/4G ({optState.pct}%)...
+                              </span>
+                            </div>
+                          )}
+
+                          {optState.status === 'ready' && optState.file && (
+                            <div className="turbo-ready-row">
+                              <div className="turbo-status-pill ready">
+                                <Zap size={13} />
+                                <span>
+                                  {useOptimizedAudio
+                                    ? `Modo Rápido ativo: -${Math.round(optState.savedRatio * 100)}% de tamanho (envia até ${Math.max(2, Math.round(selectedFile.size / optState.file.size))}x mais rápido no 3G!)`
+                                    : 'Modo Rápido desativado (enviando tamanho original)'}
+                                </span>
+                              </div>
+                              <label className="turbo-toggle-label">
+                                <input
+                                  type="checkbox"
+                                  checked={useOptimizedAudio}
+                                  disabled={isSubmitting}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setUseOptimizedAudio(checked);
+                                    const nextFile = checked && optState.file ? optState.file : selectedFile;
+                                    precomputedShaRef.current = {
+                                      file: nextFile,
+                                      promise: computeFileSha256(nextFile).catch(() => '')
+                                    };
+                                  }}
+                                />
+                                <span>Envio rápido</span>
+                              </label>
+                            </div>
+                          )}
+
+                          {preuploadRatio > 0 && !isSubmitting && (
+                            <div className="preupload-badge">
+                              <Zap size={12} />
+                              <span>
+                                {preuploadRatio >= 1
+                                  ? 'Upload adiantado em 2º plano: 100% pronto! Basta clicar em Enviar.'
+                                  : `Adiantando envio em 2º plano: ${Math.round(preuploadRatio * 100)}% enviado...`}
+                              </span>
+                            </div>
+                          )}
 
                           {previewUrl && (
                             <audio
@@ -1431,11 +1688,15 @@ export default function StudentForm({ onOpenAdmin }) {
 
                     {/* Escolha clara: Começar do início OU Escolher minuto de entrada */}
                     <div className="field-group">
-                      <label className="field-label">
+                      <div className="field-label" id="startModeGroupLabel">
                         <span>Onde a sua música deve começar?</span>
                         <span className="field-hint">Obrigatório</span>
-                      </label>
-                      <div className="start-mode-grid" role="radiogroup" aria-label="Início da música">
+                      </div>
+                      <div
+                        className="start-mode-grid"
+                        role="radiogroup"
+                        aria-labelledby="startModeGroupLabel"
+                      >
                         <button
                           type="button"
                           role="radio"
@@ -1473,6 +1734,7 @@ export default function StudentForm({ onOpenAdmin }) {
                           <input
                             id="startTimeInput"
                             type="text"
+                            aria-label="Minuto e segundo de início da música"
                             className="input-control"
                             placeholder="Ex.: 0:45 (minuto e segundo)"
                             maxLength={8}

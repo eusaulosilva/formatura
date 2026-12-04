@@ -2592,3 +2592,72 @@ a:hover {
   border-color: rgba(52, 211, 153, 0.35);
   background: rgba(52, 211, 153, 0.08);
 }
+
+/* ===========================
+ * MODO TURBO 3G & PRÉ-UPLOAD ANTECIPADO
+ * =========================== */
+.turbo-ready-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.turbo-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(230, 184, 92, 0.12);
+  border: 1px solid rgba(230, 184, 92, 0.32);
+  color: var(--gold-bright);
+  font-size: 0.77rem;
+  font-weight: 600;
+}
+
+.turbo-ready-row .turbo-status-pill {
+  margin-top: 0;
+  flex: 1;
+  min-width: 210px;
+}
+
+.turbo-status-pill.ready {
+  background: rgba(52, 211, 153, 0.11);
+  border-color: rgba(52, 211, 153, 0.34);
+  color: var(--success);
+}
+
+.turbo-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.turbo-toggle-label input[type='checkbox'] {
+  accent-color: var(--success);
+  cursor: pointer;
+}
+
+.preupload-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+

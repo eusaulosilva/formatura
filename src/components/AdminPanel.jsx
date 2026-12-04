@@ -46,6 +46,7 @@ import {
   restoreAdminSessionAndList,
   saveAdminSettings,
   saveExpectedStudentsMap,
+  sendAdminTestEmail,
   setSubmissionsStatus,
   signInAdmin,
   signOutAdmin,
@@ -154,6 +155,8 @@ export default function AdminPanel({ onBackToForm }) {
   const [settingsDraft, setSettingsDraft] = useState(null);
   const [newLocationInput, setNewLocationInput] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailFeedback, setTestEmailFeedback] = useState(null); // { type: 'ok' | 'err', text }
 
   const submissionsOpen = siteSettings.submissionsOpen;
   const effectiveOpen = siteSettings.effectiveOpen;
@@ -297,7 +300,35 @@ export default function AdminPanel({ onBackToForm }) {
       notifyOnUpload: Boolean(siteSettings.notifyOnUpload)
     });
     setNewLocationInput('');
+    setTestEmailFeedback(null);
     setSettingsModalOpen(true);
+  }
+
+  async function handleTestEmailClick() {
+    if (!settingsDraft?.notifyEmail?.trim()) {
+      setTestEmailFeedback({
+        type: 'err',
+        text: 'Digite seu e-mail no campo acima antes de clicar em Testar.'
+      });
+      return;
+    }
+    setTestingEmail(true);
+    setTestEmailFeedback(null);
+    try {
+      const res = await sendAdminTestEmail(settingsDraft.notifyEmail.trim());
+      setSiteSettings((prev) => ({ ...prev, lastEmailError: '' }));
+      setTestEmailFeedback({
+        type: 'ok',
+        text: `E-mail de teste enviado para ${res.sentTo}! Confira sua Caixa de Entrada, aba "Atualizações" ou Spam (cota restante hoje: ${res.remainingQuota}).`
+      });
+    } catch (err) {
+      setTestEmailFeedback({
+        type: 'err',
+        text: err?.message || 'Erro ao enviar e-mail de teste.'
+      });
+    } finally {
+      setTestingEmail(false);
+    }
   }
 
   async function handleLogoFileChange(event) {
@@ -2064,10 +2095,10 @@ export default function AdminPanel({ onBackToForm }) {
 
             {/* Logo / Brasão */}
             <div className="field-group">
-              <label className="field-label">
+              <div className="field-label">
                 <span>Logo / Brasão da turma ou escola</span>
                 <span className="field-hint">Opcional</span>
-              </label>
+              </div>
               <div className="logo-editor-row">
                 {settingsDraft.logoUrl ? (
                   <img
@@ -2105,10 +2136,10 @@ export default function AdminPanel({ onBackToForm }) {
 
             {/* Locais / Pastas dinâmicos */}
             <div className="field-group">
-              <label className="field-label">
+              <div className="field-label">
                 <span>Locais / Pastas no Google Drive</span>
                 <span className="field-hint">{settingsDraft.locations.length} local(is)</span>
-              </label>
+              </div>
               <div className="location-chips-edit">
                 {settingsDraft.locations.map((loc) => (
                   <span key={loc} className="location-chip-item">
@@ -2128,7 +2159,9 @@ export default function AdminPanel({ onBackToForm }) {
               </div>
               <div className="start-time-row" style={{ marginTop: 8 }}>
                 <input
+                  id="newLocationInput"
                   type="text"
+                  aria-label="Adicionar novo local ou pasta"
                   className="input-control"
                   placeholder="Adicionar novo local (ex.: Buritirama)"
                   maxLength={60}
@@ -2154,10 +2187,10 @@ export default function AdminPanel({ onBackToForm }) {
 
             {/* Prazos individuais por Local / Pasta */}
             <div className="field-group">
-              <label className="field-label">
+              <div className="field-label">
                 <span>Data de fechamento por Local</span>
                 <span className="field-hint">Exibe a data no botão e desativa ao vencer</span>
-              </label>
+              </div>
               <div className="per-location-deadlines">
                 {settingsDraft.locations.map((loc) => {
                   const isClosedManually = Boolean(settingsDraft.closedLocationsMap?.[loc]);
@@ -2234,18 +2267,58 @@ export default function AdminPanel({ onBackToForm }) {
                 />
                 <span>Receber aviso por e-mail quando um formando enviar música</span>
               </label>
+
+              {siteSettings.lastEmailError && (
+                <div className="alert alert-error" style={{ marginTop: 8, marginBottom: 0 }}>
+                  <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                  <span>
+                    <strong>Última falha ao enviar e-mail:</strong> {siteSettings.lastEmailError}. No
+                    Google Apps Script, selecione <code>autorizarPermissoes</code> no topo e clique
+                    em <strong>▶ Executar</strong> uma vez.
+                  </span>
+                </div>
+              )}
+
               {settingsDraft.notifyOnUpload && (
-                <input
-                  type="email"
-                  className="input-control"
-                  style={{ marginTop: 8 }}
-                  placeholder="seu-email@gmail.com"
-                  value={settingsDraft.notifyEmail}
-                  onChange={(e) =>
-                    setSettingsDraft((prev) => ({ ...prev, notifyEmail: e.target.value }))
-                  }
-                  required
-                />
+                <>
+                  <div className="start-time-row" style={{ marginTop: 8 }}>
+                    <input
+                      id="notifyEmailInput"
+                      type="email"
+                      aria-label="E-mail para receber notificações"
+                      className="input-control"
+                      placeholder="seu-email@gmail.com"
+                      value={settingsDraft.notifyEmail}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({ ...prev, notifyEmail: e.target.value }))
+                      }
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={testingEmail}
+                      onClick={handleTestEmailClick}
+                    >
+                      <Mail size={14} />
+                      <span>{testingEmail ? 'Enviando...' : 'Enviar teste'}</span>
+                    </button>
+                  </div>
+
+                  {testEmailFeedback && (
+                    <div
+                      className={`alert ${testEmailFeedback.type === 'ok' ? 'alert-success' : 'alert-error'}`}
+                      style={{ marginTop: 8, marginBottom: 0 }}
+                    >
+                      {testEmailFeedback.type === 'ok' ? (
+                        <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                      ) : (
+                        <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                      )}
+                      <span>{testEmailFeedback.text}</span>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
