@@ -24,7 +24,7 @@ export default function ClearAllModal({
   if (!isOpen) return null;
 
   const targetCount = selectedScope ? locationCounts[selectedScope] || 0 : totalCount;
-  const scopeLabel = selectedScope ? `a pasta "${selectedScope}"` : 'todos os locais';
+  const scopePhrase = selectedScope ? `da pasta "${selectedScope}"` : 'de todos os locais';
   const isConfirmed = confirmText.trim().toUpperCase() === 'LIMPAR' && targetCount > 0;
 
   const handleSubmit = (e) => {
@@ -79,18 +79,20 @@ export default function ClearAllModal({
             </select>
           </div>
 
-          <div className="alert alert-error" style={{ marginBottom: '1rem' }}>
-            <AlertTriangle size={16} />
+          <div className="alert alert-error" style={{ marginBottom: '1rem', alignItems: 'flex-start' }}>
+            <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
             <span>
-              Isso vai remover <strong>{targetCount} {targetCount === 1 ? 'envio' : 'envios'}</strong> de{' '}
-              <strong>{scopeLabel}</strong> da planilha e mover os arquivos de áudio para a{' '}
+              Isso vai remover <strong>{targetCount} {targetCount === 1 ? 'envio' : 'envios'}</strong>{' '}
+              <strong>{scopePhrase}</strong> na planilha e mover os arquivos de áudio para a{' '}
               <strong>Lixeira do Google Drive</strong> (onde ficam recuperáveis por 30 dias).
             </span>
           </div>
 
           <div className="field-group">
             <label htmlFor="clearAllConfirmInput" className="field-label">
-              Digite <strong>LIMPAR</strong> para confirmar
+              <span>
+                Digite <strong>LIMPAR</strong> para confirmar
+              </span>
             </label>
             <input
               id="clearAllConfirmInput"
