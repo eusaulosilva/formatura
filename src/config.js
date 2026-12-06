@@ -30,9 +30,9 @@ export const APP_CONFIG = {
   // URL do Web App do Google Apps Script (/exec)
   appsScriptUrl: (import.meta.env?.VITE_APPS_SCRIPT_URL || '').trim(),
 
-  // Regras de validação do áudio (20 MB é o limite seguro para Google Apps Script)
+  // Regras de validação do áudio (20 MB é o limite seguro para envio)
   maxFileSizeMB: Number(import.meta.env?.VITE_MAX_FILE_SIZE_MB) || 20,
-  allowedExtensions: ['.mp3', '.wav', '.m4a', '.ogg'],
+  allowedExtensions: ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.aiff', '.aif'],
   allowedMimeTypes: [
     'audio/mpeg',
     'audio/mp3',
@@ -43,8 +43,13 @@ export const APP_CONFIG = {
     'audio/x-m4a',
     'audio/m4a',
     'audio/aac',
+    'audio/aacp',
     'audio/ogg',
-    'application/ogg'
+    'application/ogg',
+    'audio/flac',
+    'audio/x-flac',
+    'audio/aiff',
+    'audio/x-aiff'
   ],
 
   // Senha usada APENAS no Modo Demonstração Local

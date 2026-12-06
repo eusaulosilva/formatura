@@ -1,0 +1,357 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock3,
+  Copy,
+  Loader2,
+  Save,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  copyTextToClipboard,
+  matchExpectedAndSubmissions,
+  parseAndCleanExpectedList,
+} from '../../utils/audioUtils.js';
+
+export default function ClassChecklistModal({
+  isOpen,
+  onClose,
+  locations,
+  initialLocation,
+  submissions,
+  expectedStudentsMap,
+  onSaveExpectedMap,
+  isSaving,
+  showToast,
+}) {
+  const [selectedLoc, setSelectedLoc] = useState(initialLocation || locations[0] || '');
+  const [draftText, setDraftText] = useState('');
+  const [editorExpanded, setEditorExpanded] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const loc = initialLocation || locations[0] || '';
+    setSelectedLoc(loc);
+    const savedList = expectedStudentsMap?.[loc] || [];
+    setDraftText(savedList.join('\n'));
+    setEditorExpanded(savedList.length === 0);
+    setHasUnsavedChanges(false);
+    setSearchTerm('');
+  }, [isOpen, initialLocation, locations, expectedStudentsMap]);
+
+  const handleSwitchLocation = (loc) => {
+    setSelectedLoc(loc);
+    const savedList = expectedStudentsMap?.[loc] || [];
+    setDraftText(savedList.join('\n'));
+    setEditorExpanded(savedList.length === 0);
+    setHasUnsavedChanges(false);
+    setSearchTerm('');
+  };
+
+  const handleDraftChange = (value) => {
+    setDraftText(value);
+    setHasUnsavedChanges(true);
+  };
+
+  const handlePaste = (e) => {
+    const pasted = e.clipboardData?.getData('text');
+    if (!pasted) return;
+    e.preventDefault();
+    const cleaned = parseAndCleanExpectedList(pasted);
+    const existing = draftText.trim() ? parseAndCleanExpectedList(draftText) : [];
+    const merged = parseAndCleanExpectedList([...existing, ...cleaned].join('\n'));
+    setDraftText(merged.join('\n'));
+    setHasUnsavedChanges(true);
+  };
+
+  const cleanedDraftList = useMemo(() => parseAndCleanExpectedList(draftText), [draftText]);
+
+  const locSubmissions = useMemo(
+    () => submissions.filter((s) => s.location === selectedLoc),
+    [submissions, selectedLoc]
+  );
+
+  const matchResult = useMemo(
+    () => matchExpectedAndSubmissions(cleanedDraftList, locSubmissions),
+    [cleanedDraftList, locSubmissions]
+  );
+
+  const filterBySearch = (text) => {
+    if (!searchTerm.trim()) return true;
+    return text.toLowerCase().includes(searchTerm.trim().toLowerCase());
+  };
+
+  const filteredMissing = useMemo(
+    () => matchResult.missing.filter((name) => filterBySearch(name)),
+    [matchResult.missing, searchTerm]
+  );
+
+  const filteredDelivered = useMemo(
+    () =>
+      matchResult.delivered.filter(
+        (d) => filterBySearch(d.expectedName) || filterBySearch(d.submission?.songTitle || '')
+      ),
+    [matchResult.delivered, searchTerm]
+  );
+
+  const filteredUnmatched = useMemo(
+    () =>
+      matchResult.unmatchedSubmissions.filter(
+        (s) => filterBySearch(s.studentName || '') || filterBySearch(s.songTitle || '')
+      ),
+    [matchResult.unmatchedSubmissions, searchTerm]
+  );
+
+  const totalExpected = cleanedDraftList.length;
+  const totalDelivered = matchResult.delivered.length;
+  const pct = totalExpected > 0 ? Math.round((totalDelivered / totalExpected) * 100) : 0;
+
+  const handleSave = async () => {
+    const cleaned = parseAndCleanExpectedList(draftText);
+    setDraftText(cleaned.join('\n'));
+    const nextMap = {
+      ...(expectedStudentsMap || {}),
+      [selectedLoc]: cleaned,
+    };
+    const ok = await onSaveExpectedMap(nextMap);
+    if (ok) {
+      setHasUnsavedChanges(false);
+      if (cleaned.length > 0) setEditorExpanded(false);
+    }
+  };
+
+  const handleCopyCharge = async () => {
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const namesBlock = matchResult.missing.map((n, idx) => `${idx + 1}. ${n}`).join('\n');
+    const msg =
+      `🎓 *Formatura (${selectedLoc}) — Músicas Pendentes*\n\n` +
+      `Pessoal, faltam *${matchResult.missing.length}* formandos enviarem a música da colação de grau:\n\n` +
+      `${namesBlock}\n\n` +
+      `🔗 Enviem pelo link oficial:\n${baseUrl}`;
+    const copied = await copyTextToClipboard(msg);
+    showToast(copied ? 'Cobrança copiada para o WhatsApp!' : 'Não foi possível copiar automaticamente.');
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="checklistModalTitle">
+      <div className="modal-card modal-checklist">
+        <div className="modal-header">
+          <div className="modal-title-group">
+            <Users size={20} className="modal-title-icon" />
+            <div>
+              <h2 id="checklistModalTitle">Checklist da Turma — Quem Falta Enviar?</h2>
+              <p className="modal-subtitle">
+                Cole a lista oficial da turma para cruzar automaticamente com os envios recebidos.
+              </p>
+            </div>
+          </div>
+          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Fechar">
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="checklist-loc-tabs">
+          {locations.map((loc) => (
+            <button
+              key={loc}
+              type="button"
+              className={`checklist-loc-tab ${selectedLoc === loc ? 'active' : ''}`}
+              onClick={() => handleSwitchLocation(loc)}
+            >
+              {loc} ({(expectedStudentsMap?.[loc] || []).length})
+            </button>
+          ))}
+        </div>
+
+        <div className="checklist-grid">
+          {/* Coluna Esquerda: Lista Oficial */}
+          <div className="checklist-left-col">
+            <div className="checklist-editor-header">
+              <div className="checklist-editor-title-wrap">
+                <h3>Lista Oficial ({selectedLoc})</h3>
+                <span className="checklist-count-pill">{cleanedDraftList.length} formandos</span>
+                {hasUnsavedChanges && <span className="unsaved-pill">Alterações não salvas</span>}
+              </div>
+
+              {cleanedDraftList.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-ghost-sm"
+                  onClick={() => setEditorExpanded((v) => !v)}
+                >
+                  {editorExpanded ? (
+                    <>
+                      <ChevronUp size={15} />
+                      <span>Recolher</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown size={15} />
+                      <span>Editar lista</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {editorExpanded ? (
+              <>
+                <textarea
+                  className="checklist-textarea"
+                  rows={12}
+                  placeholder={'Cole aqui os nomes (1 por linha).\nNumerações como "1. ", "- " e duplicados são limpos automaticamente.'}
+                  value={draftText}
+                  onChange={(e) => handleDraftChange(e.target.value)}
+                  onPaste={handlePaste}
+                />
+                <button
+                  type="button"
+                  className={`btn-primary checklist-save-btn ${hasUnsavedChanges ? 'pulse-save' : ''}`}
+                  onClick={handleSave}
+                  disabled={isSaving}
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 size={16} className="spin" />
+                      <span>Salvando na planilha...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save size={16} />
+                      <span>{hasUnsavedChanges ? 'Salvar Lista na Planilha*' : 'Salvar Lista na Planilha'}</span>
+                    </>
+                  )}
+                </button>
+              </>
+            ) : (
+              <div className="checklist-collapsed-box">
+                <p>
+                  Lista salva com <strong>{cleanedDraftList.length} formandos</strong>. Clique em{' '}
+                  <strong>Editar lista</strong> acima se precisar adicionar ou remover nomes.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Coluna Direita: Cruzamento */}
+          <div className="checklist-right-col">
+            <div className="checklist-progress-card">
+              <div className="checklist-progress-top">
+                <span>
+                  Progresso de entrega (<strong>{selectedLoc}</strong>)
+                </span>
+                <strong>
+                  {totalDelivered} de {totalExpected} ({pct}%)
+                </strong>
+              </div>
+              <div className="checklist-progress-track">
+                <div className="checklist-progress-fill" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+
+            <div className="input-with-icon checklist-search-box">
+              <Search size={15} className="input-icon" />
+              <input
+                type="search"
+                className="text-input with-icon"
+                placeholder="Buscar formando nas listas..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+
+            {/* Faltam Enviar */}
+            <div className="checklist-section-card missing">
+              <div className="checklist-section-header">
+                <span className="checklist-section-title">
+                  <Clock3 size={15} />
+                  Faltam enviar ({filteredMissing.length})
+                </span>
+                {matchResult.missing.length > 0 && (
+                  <button type="button" className="btn-whatsapp-sm" onClick={handleCopyCharge}>
+                    <Copy size={13} />
+                    <span>Copiar cobrança WhatsApp</span>
+                  </button>
+                )}
+              </div>
+              <div className="checklist-scroll-list">
+                {filteredMissing.length === 0 ? (
+                  <p className="checklist-empty-msg">
+                    {totalExpected === 0
+                      ? 'Cole a lista oficial ao lado para ver quem falta.'
+                      : 'Todos os formandos desta lista já enviaram!'}
+                  </p>
+                ) : (
+                  <ul>
+                    {filteredMissing.map((name) => (
+                      <li key={name}>{name}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {/* Já Enviaram */}
+            <div className="checklist-section-card delivered">
+              <div className="checklist-section-header">
+                <span className="checklist-section-title">
+                  <CheckCircle2 size={15} />
+                  Já enviaram ({filteredDelivered.length})
+                </span>
+              </div>
+              <div className="checklist-scroll-list">
+                {filteredDelivered.length === 0 ? (
+                  <p className="checklist-empty-msg">Nenhum envio correspondente encontrado.</p>
+                ) : (
+                  <ul>
+                    {filteredDelivered.map(({ expectedName, submission }) => (
+                      <li key={`${expectedName}-${submission.id}`} className="delivered-item">
+                        <span className="delivered-name">
+                          <Check size={13} />
+                          {expectedName}
+                        </span>
+                        <span className="delivered-song">{submission.songTitle}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {/* Enviaram mas não estão na lista */}
+            {filteredUnmatched.length > 0 && (
+              <div className="checklist-section-card unmatched">
+                <div className="checklist-section-header">
+                  <span className="checklist-section-title">
+                    <AlertTriangle size={15} />
+                    Enviaram mas não estão na lista ({filteredUnmatched.length})
+                  </span>
+                </div>
+                <div className="checklist-scroll-list">
+                  <ul>
+                    {filteredUnmatched.map((s) => (
+                      <li key={s.id} className="delivered-item">
+                        <span className="delivered-name">{s.studentName}</span>
+                        <span className="delivered-song">{s.songTitle}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

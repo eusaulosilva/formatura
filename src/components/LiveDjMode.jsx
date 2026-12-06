@@ -275,35 +275,38 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
 
   // Atalhos de teclado para operação ao vivo:
   // Espaço = Play/Pause | F = Fade Out | R = Reiniciar | L = Loop | N = Auto-Volume | Setas ←/→ = Anterior/Próximo
-  useEffect(() => {
-    function onKeyDown(e) {
-      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        togglePlayPause();
-      } else if (e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        handleFadeOut();
-      } else if (e.key.toLowerCase() === 'r') {
-        e.preventDefault();
-        handleRestartAtStartPoint();
-      } else if (e.key.toLowerCase() === 'l') {
-        e.preventDefault();
-        setLoopEnabled((prev) => !prev);
-      } else if (e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        setAutoVolumeEnabled((prev) => !prev);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        handlePlayNext();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        handlePlayPrev();
-      }
+  const keydownHandlerRef = useRef(null);
+  keydownHandlerRef.current = (e) => {
+    if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      togglePlayPause();
+    } else if (e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      handleFadeOut();
+    } else if (e.key.toLowerCase() === 'r') {
+      e.preventDefault();
+      handleRestartAtStartPoint();
+    } else if (e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      setLoopEnabled((prev) => !prev);
+    } else if (e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      setAutoVolumeEnabled((prev) => !prev);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      handlePlayNext();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      handlePlayPrev();
     }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  };
+
+  useEffect(() => {
+    const listener = (e) => keydownHandlerRef.current?.(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
   function cancelFade() {
     if (fadeFrameRef.current) {

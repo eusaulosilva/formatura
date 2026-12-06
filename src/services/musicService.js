@@ -1,9 +1,9 @@
 /**
  * Camada de serviço unificada:
  * - Modo Google Drive + Planilhas (via Google Apps Script) com SHA-256, backup automático,
- *   configurações dinâmicas, prazo automático, consulta por protocolo e aviso por e-mail
- * - Cache LRU em memória de áudios baixados (Ouvir -> Baixar -> ZIP -> Modo Mesa de Som)
- * - Modo Demonstração Local (IndexedDB + localStorage) para testes imediatos
+ *   configurações dinâmicas, prazo automático, consulta/edição por protocolo e aviso por e-mail
+ * - Cache LRU em memória + cache permanente em IndexedDB (Modo Mesa de Som 100% offline)
+ * - Modo Demonstração Local (via demoStorage.js)
  */
 import { APP_CONFIG, isAppsScriptConfigured } from '../config.js';
 import {
@@ -14,7 +14,6 @@ import {
   fileToBase64,
   formatBytes,
   getFileExtension,
-  normalizeSongTitleForComparison,
   resolveAudioMimeType,
   sanitizeFolderName,
   stripFileExtension,
@@ -29,12 +28,29 @@ import {
   saveOfflineAudioBlob,
   saveOfflineSubmissionsSnapshot
 } from '../utils/offlineAudioCache.js';
-import { detectSlowNetwork } from '../utils/mp3Compressor.js';
+import {
+  callAppsScript,
+  callAppsScriptUpload,
+  createPreuploadSession,
+  getServerSupportsResumable,
+  isBusinessRuleErrorMessage,
+  markServerResumableUnsupported,
+  parseClassDuplicateError,
+  triggerPostUploadTasksInBackground,
+  uploadBinaryToDriveResumableUrl,
+  withNetworkRetry
+} from './apiClient.js';
+import {
+  demoDeleteRecord,
+  demoGetAllRecords,
+  demoGetRecordById,
+  demoPutRecord,
+  findDemoClassmateDuplicate,
+  readDemoSettingsRaw,
+  writeDemoSettingsRaw
+} from './demoStorage.js';
 
-const DEMO_DB_NAME = 'formatura_drive_demo_v2';
-const DEMO_STORE_NAME = 'submissions';
 const SESSION_TOKEN_KEY = 'formatura_admin_session_token';
-const DEMO_SETTINGS_KEY = 'formatura_demo_settings_v2';
 const PUBLIC_SETTINGS_CACHE_KEY = 'formatura_public_settings_cache_v2';
 const DEFAULT_CLOSED_MESSAGE =
   'O prazo para envio das músicas foi encerrado pela comissão de formatura.';
@@ -115,20 +131,15 @@ export function isLocationOpenAt(settings, locationName, nowMs = Date.now()) {
 }
 
 function normalizeSettingsPayload(raw = {}) {
-  const submissionsOpen = raw.manualOpen !== undefined
-    ? raw.manualOpen !== false
-    : raw.submissionsOpen !== false;
+  const submissionsOpen =
+    raw.manualOpen !== undefined ? raw.manualOpen !== false : raw.submissionsOpen !== false;
   const deadlineAt = String(raw.deadlineAt || '').trim();
   const locationDeadlines =
-    raw.locationDeadlines && typeof raw.locationDeadlines === 'object'
-      ? raw.locationDeadlines
-      : {};
+    raw.locationDeadlines && typeof raw.locationDeadlines === 'object' ? raw.locationDeadlines : {};
   const closedLocations = Array.isArray(raw.closedLocations) ? raw.closedLocations : [];
 
   const locations =
-    Array.isArray(raw.locations) && raw.locations.length > 0
-      ? raw.locations
-      : APP_CONFIG.locations;
+    Array.isArray(raw.locations) && raw.locations.length > 0 ? raw.locations : APP_CONFIG.locations;
 
   const base = { submissionsOpen, deadlineAt, locationDeadlines, closedLocations };
   const anyLocationOpen =
@@ -157,26 +168,18 @@ function normalizeSettingsPayload(raw = {}) {
     notifyOnUpload: Boolean(raw.notifyOnUpload),
     lastEmailError: String(raw.lastEmailError || '').trim(),
     expectedStudents:
-      raw.expectedStudents && typeof raw.expectedStudents === 'object'
-        ? raw.expectedStudents
-        : {}
+      raw.expectedStudents && typeof raw.expectedStudents === 'object' ? raw.expectedStudents : {}
   };
 }
 
 function readDemoSettings() {
-  try {
-    const raw = localStorage.getItem(DEMO_SETTINGS_KEY);
-    if (!raw) return normalizeSettingsPayload({});
-    return normalizeSettingsPayload(JSON.parse(raw));
-  } catch {
-    return normalizeSettingsPayload({});
-  }
+  return normalizeSettingsPayload(readDemoSettingsRaw());
 }
 
 function writeDemoSettings(partial) {
   const current = readDemoSettings();
   const merged = normalizeSettingsPayload({ ...current, ...partial });
-  localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(merged));
+  writeDemoSettingsRaw(merged);
   return merged;
 }
 
@@ -215,8 +218,6 @@ export async function getFormStatus() {
     return readDemoSettings();
   }
 
-  // Usa GET (doGet) como prioridade pois é mais leve e já retorna locationDeadlines;
-  // cai para POST action='status' como fallback.
   let data;
   try {
     const res = await fetch(APP_CONFIG.appsScriptUrl, { method: 'GET' });
@@ -303,11 +304,16 @@ export async function sendAdminTestEmail(email) {
     );
   }
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
-  return callAppsScript({
+  const res = await callAppsScript({
     action: 'send_test_email',
     token,
     email: String(email || '').trim()
   });
+  if (res.settings) {
+    res.settings = normalizeSettingsPayload(res.settings);
+    saveCachedPublicSettings(res.settings);
+  }
+  return res;
 }
 
 export async function saveExpectedStudentsMap(expectedStudents) {
@@ -320,8 +326,7 @@ export async function saveExpectedStudentsMap(expectedStudents) {
     token,
     expectedStudents
   });
-  const settings = normalizeSettingsPayload(data.settings || { expectedStudents });
-  return settings;
+  return normalizeSettingsPayload(data.settings || { expectedStudents });
 }
 
 export async function checkProtocolStatus(query) {
@@ -336,7 +341,7 @@ export async function checkProtocolStatus(query) {
     const digits = cleanQuery.replace(/\D/g, '');
     const isPhone = digits.length >= 10 && digits.length <= 13;
 
-    const matches = records
+    return records
       .filter((item) => {
         const proto = buildProtocolCode(item.id).replace('#', '');
         const itemDigits = String(item.phone || '').replace(/\D/g, '');
@@ -359,7 +364,6 @@ export async function checkProtocolStatus(query) {
         reviewed: Boolean(item.reviewed),
         created_at: item.created_at
       }));
-    return matches;
   }
 
   const data = await callAppsScript({
@@ -369,367 +373,9 @@ export async function checkProtocolStatus(query) {
   return data.matches || [];
 }
 
-/* ============================
- * CLIENTE GOOGLE APPS SCRIPT
- * ============================ */
-async function callAppsScript(payload) {
-  const response = await fetch(APP_CONFIG.appsScriptUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8'
-    },
-    body: JSON.stringify(payload)
-  });
-
-  if (!response.ok) {
-    throw new Error(`Erro de comunicação com o Google Apps Script (HTTP ${response.status}).`);
-  }
-
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error(
-      'Resposta inválida do Google Apps Script. Verifique se o Web App foi implantado com acesso "Qualquer pessoa".'
-    );
-  }
-
-  if (!data.ok) {
-    throw new Error(data.error || 'Erro retornado pelo servidor Google.');
-  }
-
-  return data;
-}
-
-/**
- * Upload binário direto para a URL Resumable da API do Google Drive (3x–5x mais rápido,
- * sem Base64 e com barra de progresso real de megabytes enviados!).
- */
-// Memoriza na sessão se o Code.gs publicado já suporta upload binário direto/pré-upload,
-// evitando gastar 3-4s de tentativa extra no 3G caso ainda não tenha sido reimplantado.
-let serverSupportsResumable = true;
-
-function uploadBinaryToDriveResumableUrl(uploadUrl, file, mimeType, onProgress, onXhrCreated) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    onXhrCreated?.(xhr);
-    xhr.open('PUT', uploadUrl, true);
-    xhr.setRequestHeader('Content-Type', mimeType);
-    xhr.timeout = 240000;
-
-    xhr.upload.onprogress = (event) => {
-      if (!event.lengthComputable || event.total <= 0) return;
-      const ratio = Math.min(1, event.loaded / event.total);
-      const pct = 15 + ratio * 75; // 15% -> 90%
-      onProgress?.(
-        pct,
-        `Enviando áudio: ${formatBytes(event.loaded)} de ${formatBytes(event.total)}`,
-        'uploading',
-        ratio
-      );
-    };
-
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          const parsed = JSON.parse(xhr.responseText);
-          if (parsed?.id) {
-            resolve(parsed);
-            return;
-          }
-        } catch {
-          // continua para erro abaixo
-        }
-      }
-      reject(new Error(`Falha no upload direto ao Drive (HTTP ${xhr.status}).`));
-    };
-
-    xhr.onerror = () => reject(new Error('Erro de rede no upload direto ao Drive.'));
-    xhr.onabort = () => reject(new DOMException('Pré-upload cancelado.', 'AbortError'));
-    xhr.ontimeout = () => reject(new Error('Tempo esgotado no upload direto ao Drive.'));
-    xhr.send(file);
-  });
-}
-
-/**
- * Inicia pré-upload em segundo plano assim que o formando seleciona o local e o arquivo,
- * aproveitando os segundos em que ele digita o nome/telefone ou escolhe o minuto de entrada!
- */
 export function startBackgroundPreupload({ file, location, onByteRatio }) {
-  const cleanLocation = sanitizeFolderName(location);
-  if (
-    getServiceMode() !== 'google' ||
-    !serverSupportsResumable ||
-    !file ||
-    !cleanLocation
-  ) {
-    return null;
-  }
-
-  let aborted = false;
-  let activeXhr = null;
-  let finishedTicket = null;
-  let finishedFileId = null;
-  let currentRatio = 0;
-  let progressListener = null;
-
-  const mimeType = resolveAudioMimeType(file);
-  const ext = getFileExtension(file.name) || '.mp3';
-
-  const promise = (async () => {
-    const initData = await callAppsScript({
-      action: 'init_preupload',
-      location: cleanLocation,
-      mimeType,
-      expectedSize: file.size,
-      ext,
-      origin: window.location.origin
-    });
-
-    if (aborted) {
-      throw new DOMException('Cancelado', 'AbortError');
-    }
-
-    finishedTicket = initData.preTicket;
-    const driveJson = await uploadBinaryToDriveResumableUrl(
-      initData.uploadUrl,
-      file,
-      mimeType,
-      (pct, label, stage, ratio) => {
-        currentRatio = ratio ?? currentRatio;
-        onByteRatio?.(currentRatio);
-        progressListener?.(pct, label, stage);
-      },
-      (xhr) => {
-        activeXhr = xhr;
-        if (aborted) xhr.abort();
-      }
-    );
-
-    finishedFileId = driveJson.id;
-    currentRatio = 1;
-    onByteRatio?.(1);
-
-    if (aborted) {
-      cancelServerPreupload(finishedTicket, finishedFileId);
-      throw new DOMException('Cancelado', 'AbortError');
-    }
-
-    return {
-      preTicket: finishedTicket,
-      fileId: finishedFileId
-    };
-  })().catch((err) => {
-    if (String(err?.message || '').includes('Ação desconhecida:')) {
-      serverSupportsResumable = false;
-    }
-    throw err;
-  });
-
-  // Evita UnhandledRejection caso o aluno não chegue a clicar em Enviar
-  promise.catch(() => {});
-
-  return {
-    file,
-    location: cleanLocation,
-    promise,
-    getRatio: () => currentRatio,
-    attachProgress: (fn) => {
-      progressListener = fn;
-    },
-    abort: () => {
-      if (aborted) return;
-      aborted = true;
-      if (activeXhr) {
-        try {
-          activeXhr.abort();
-        } catch {
-          // ignora
-        }
-      }
-      if (finishedTicket && finishedFileId) {
-        cancelServerPreupload(finishedTicket, finishedFileId);
-      }
-    }
-  };
-}
-
-function cancelServerPreupload(preTicket, fileId) {
-  if (!preTicket) return;
-  fetch(APP_CONFIG.appsScriptUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
-      action: 'cancel_preupload',
-      preTicket,
-      fileId: fileId || ''
-    })
-  }).catch(() => {});
-}
-
-/**
- * Dispara backup imutável em segundo plano (fire-and-forget),
- * sem fazer o formando esperar após o arquivo principal já estar salvo!
- */
-function triggerPostUploadTasksInBackground(postTaskTicket) {
-  if (!postTaskTicket) return;
-  fetch(APP_CONFIG.appsScriptUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
-      action: 'post_upload_tasks',
-      postTaskTicket
-    })
-  }).catch(() => {});
-}
-
-async function callAppsScriptUpload(payload, originalFileSize, onProgress) {
-  let currentPercent = 28;
-  // Ajusta estimativa conforme velocidade da rede (ex.: 3G ~65 KB/s vs 4G/Wi-Fi ~550 KB/s)
-  const slowNet = detectSlowNetwork();
-  const bytesPerSecEstimate = slowNet ? 65 * 1024 : 550 * 1024;
-  const payloadBytes = Math.round(originalFileSize * 1.34);
-  const estimatedSeconds = Math.max(4, Math.min(140, Math.ceil(payloadBytes / bytesPerSecEstimate) + 3));
-  const startedAt = Date.now();
-
-  const timer = setInterval(() => {
-    const elapsedSec = (Date.now() - startedAt) / 1000;
-    const ratio = Math.min(1, elapsedSec / estimatedSeconds);
-    const target = 28 + ratio * 64;
-    currentPercent = Math.min(92, Math.max(currentPercent, target));
-
-    if (currentPercent < 72) {
-      onProgress?.(
-        currentPercent,
-        `Enviando áudio (${formatBytes(originalFileSize)}) para o Google Drive...`,
-        'uploading'
-      );
-    } else {
-      onProgress?.(
-        currentPercent,
-        'Salvando e verificando integridade (SHA-256) no Google Drive...',
-        'processing'
-      );
-    }
-  }, 350);
-
-  try {
-    return await callAppsScript(payload);
-  } finally {
-    clearInterval(timer);
-  }
-}
-
-/* ============================
- * INDEXEDDB (MODO DEMONSTRAÇÃO)
- * ============================ */
-function openDemoDb() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DEMO_DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(DEMO_STORE_NAME)) {
-        db.createObjectStore(DEMO_STORE_NAME, { keyPath: 'id' });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function demoGetAllRecords() {
-  const db = await openDemoDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DEMO_STORE_NAME, 'readonly');
-    const req = tx.objectStore(DEMO_STORE_NAME).getAll();
-    req.onsuccess = () => {
-      const items = req.result || [];
-      items.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-      resolve(items);
-    };
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function demoPutRecord(record) {
-  const db = await openDemoDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DEMO_STORE_NAME, 'readwrite');
-    tx.objectStore(DEMO_STORE_NAME).put(record);
-    tx.oncomplete = () => resolve(record);
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-async function demoGetRecordById(id) {
-  const db = await openDemoDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DEMO_STORE_NAME, 'readonly');
-    const req = tx.objectStore(DEMO_STORE_NAME).get(id);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function demoDeleteRecord(id) {
-  const db = await openDemoDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DEMO_STORE_NAME, 'readwrite');
-    tx.objectStore(DEMO_STORE_NAME).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-/* ============================
- * ENVIO E AUTOATENDIMENTO DO FORMANDO
- * ============================ */
-function parseClassDuplicateError(err) {
-  const msg = String(err?.message || '');
-  if (!msg.startsWith('CLASS_DUPLICATE:')) return null;
-  const raw = msg.slice('CLASS_DUPLICATE:'.length);
-  const [matchedStudent, matchedSong] = raw.split('||');
-  const structured = new Error(
-    `Outro formando deste local (${matchedStudent || 'colega da turma'}) já enviou esta mesma música (${matchedSong || 'arquivo igual'}).`
-  );
-  structured.code = 'CLASS_DUPLICATE';
-  structured.matchedStudent = matchedStudent || 'Colega da turma';
-  structured.matchedSong = matchedSong || '';
-  return structured;
-}
-
-function isBusinessRuleErrorMessage(msg) {
-  return (
-    msg.startsWith('CLASS_DUPLICATE:') ||
-    msg.includes('Prazo') ||
-    msg.includes('prazo') ||
-    msg.includes('já foi enviada') ||
-    msg.includes('Local não autorizado') ||
-    msg.includes('Formato não permitido') ||
-    msg.includes('limite máximo') ||
-    msg.includes('não confere') ||
-    msg.includes('não encontrado')
-  );
-}
-
-function findDemoClassmateDuplicate(records, cleanLocation, trimmedName, sha256, originalName, ignoreId = '') {
-  const targetNorm = normalizeSongTitleForComparison(originalName);
-  for (const r of records) {
-    if (ignoreId && r.id === ignoreId) continue;
-    if (r.location.toLowerCase() !== cleanLocation.toLowerCase()) continue;
-    if (r.student_name.trim().toLowerCase() === trimmedName.toLowerCase()) continue;
-
-    if (sha256 && r.sha256 && r.sha256 === sha256) {
-      return { matchedStudent: r.student_name, matchedSong: r.original_filename || r.download_filename };
-    }
-    if (targetNorm.length >= 6) {
-      const rowNorm = normalizeSongTitleForComparison(r.original_filename);
-      if (rowNorm.length >= 6 && rowNorm === targetNorm) {
-        return { matchedStudent: r.student_name, matchedSong: r.original_filename };
-      }
-    }
-  }
-  return null;
+  if (getServiceMode() !== 'google') return null;
+  return createPreuploadSession({ file, location, onByteRatio });
 }
 
 export async function submitStudentSong({
@@ -825,7 +471,7 @@ export async function submitStudentSong({
       location: cleanLocation,
       student_name: trimmedName,
       phone: trimmedPhone,
-      original_filename: file.name,
+      original_filename: recordedOriginalName,
       download_filename: downloadFilename,
       file_size: file.size,
       mime_type: mimeType,
@@ -846,16 +492,23 @@ export async function submitStudentSong({
     return submission;
   }
 
-  // MODO GOOGLE DRIVE + PLANILHA
-  onProgress?.(10, 'Preparando envio rápido...', 'preparing');
+  const clientRequestId =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  onProgress?.(10, 'Preparando envio...', 'preparing');
   const sha256 = precomputedSha256 || (await computeFileSha256(file));
 
-  // CAMINHO ULTRA-RÁPIDO 1: Aproveita o Pré-Upload que já estava enviando os bytes em 2º plano!
-  if (
-    preuploadHandle &&
-    preuploadHandle.file === file &&
-    preuploadHandle.location.toLowerCase() === cleanLocation.toLowerCase()
-  ) {
+  const notifyRetry = (attempt, maxRetries) => {
+    onProgress?.(
+      18,
+      `Oscilação na internet — reconectando automaticamente (tentativa ${attempt + 1}/${maxRetries + 1})...`,
+      'uploading'
+    );
+  };
+
+  if (preuploadHandle && preuploadHandle.file === file) {
     try {
       const currentRatio = preuploadHandle.getRatio();
       if (currentRatio > 0 && currentRatio < 1) {
@@ -872,19 +525,26 @@ export async function submitStudentSong({
       const { preTicket, fileId } = await preuploadHandle.promise;
       onProgress?.(93, 'Confirmando protocolo na planilha...', 'processing');
 
-      const finalPre = await callAppsScript({
-        action: 'finalize_preupload',
-        preTicket,
-        fileId,
-        studentName: trimmedName,
-        phone: trimmedPhone,
-        originalFilename: recordedOriginalName,
-        expectedSha256: sha256,
-        durationFormatted: durationFormatted || '',
-        startTime: cleanStartTime,
-        confirmClassDuplicate: Boolean(confirmClassDuplicate)
-      });
+      const finalPre = await withNetworkRetry(
+        () =>
+          callAppsScript({
+            action: 'finalize_preupload',
+            preTicket,
+            fileId,
+            clientRequestId,
+            location: cleanLocation,
+            studentName: trimmedName,
+            phone: trimmedPhone,
+            originalFilename: recordedOriginalName,
+            expectedSha256: sha256,
+            durationFormatted: durationFormatted || '',
+            startTime: cleanStartTime,
+            confirmClassDuplicate: Boolean(confirmClassDuplicate)
+          }),
+        { maxRetries: 2, onRetry: notifyRetry }
+      );
 
+      preuploadHandle.markConsumed?.();
       triggerPostUploadTasksInBackground(finalPre.postTaskTicket);
       onProgress?.(100, 'Salvo com sucesso!', 'done');
       return finalPre.submission;
@@ -893,46 +553,53 @@ export async function submitStudentSong({
       if (parsedPreDup) throw parsedPreDup;
       const preMsg = String(preErr?.message || '');
       if (isBusinessRuleErrorMessage(preMsg)) throw preErr;
-      // Se o pré-upload falhou por rede ou Code.gs antigo, segue para o fluxo direto abaixo
     }
   }
 
-  // CAMINHO RÁPIDO 2: Upload binário direto (sem Base64)
-  if (serverSupportsResumable) {
+  if (getServerSupportsResumable()) {
     try {
-      const initData = await callAppsScript({
-        action: 'init_upload',
-        studentName: trimmedName,
-        phone: trimmedPhone,
-        location: cleanLocation,
-        originalFilename: recordedOriginalName,
-        mimeType,
-        fileSize: file.size,
-        expectedSize: file.size,
-        expectedSha256: sha256,
-        durationSeconds: Number(durationSeconds) || 0,
-        durationFormatted: durationFormatted || '',
-        startTime: cleanStartTime,
-        confirmClassDuplicate: Boolean(confirmClassDuplicate),
-        origin: window.location.origin
-      });
+      const finalData = await withNetworkRetry(
+        async () => {
+          const initData = await callAppsScript({
+            action: 'init_upload',
+            studentName: trimmedName,
+            phone: trimmedPhone,
+            location: cleanLocation,
+            originalFilename: recordedOriginalName,
+            mimeType,
+            fileSize: file.size,
+            expectedSize: file.size,
+            expectedSha256: sha256,
+            durationSeconds: Number(durationSeconds) || 0,
+            durationFormatted: durationFormatted || '',
+            startTime: cleanStartTime,
+            confirmClassDuplicate: Boolean(confirmClassDuplicate),
+            origin: window.location.origin
+          });
 
-      const driveFileJson = await uploadBinaryToDriveResumableUrl(
-        initData.uploadUrl,
-        file,
-        mimeType,
-        onProgress
+          const driveFileJson = await uploadBinaryToDriveResumableUrl(
+            initData.uploadUrl,
+            file,
+            mimeType,
+            onProgress
+          );
+
+          onProgress?.(93, 'Confirmando registro na planilha...', 'processing');
+          return withNetworkRetry(
+            () =>
+              callAppsScript({
+                action: 'finalize_upload',
+                uploadTicket: initData.uploadTicket,
+                fileId: driveFileJson.id,
+                clientRequestId
+              }),
+            { maxRetries: 2, onRetry: notifyRetry }
+          );
+        },
+        { maxRetries: 2, onRetry: notifyRetry }
       );
 
-      onProgress?.(93, 'Confirmando registro na planilha...', 'processing');
-      const finalData = await callAppsScript({
-        action: 'finalize_upload',
-        uploadTicket: initData.uploadTicket,
-        fileId: driveFileJson.id
-      });
-
       triggerPostUploadTasksInBackground(finalData.postTaskTicket);
-
       onProgress?.(100, 'Salvo com sucesso!', 'done');
       return finalData.submission;
     } catch (directErr) {
@@ -941,7 +608,7 @@ export async function submitStudentSong({
 
       const msg = String(directErr?.message || '');
       if (msg.includes('Ação desconhecida:')) {
-        serverSupportsResumable = false;
+        markServerResumableUnsupported();
       }
       if (isBusinessRuleErrorMessage(msg)) {
         throw directErr;
@@ -949,7 +616,6 @@ export async function submitStudentSong({
     }
   }
 
-  // CAMINHO 3 (FALLBACK COMPATÍVEL): Base64 caso o Code.gs ainda não tenha sido republicado
   onProgress?.(22, 'Preparando envio seguro...', 'preparing');
   const fileBase64 = await fileToBase64(file);
 
@@ -959,25 +625,30 @@ export async function submitStudentSong({
     'uploading'
   );
   try {
-    const fallbackResult = await callAppsScriptUpload(
-      {
-        action: 'upload',
-        studentName: trimmedName,
-        phone: trimmedPhone,
-        location: cleanLocation,
-        originalFilename: recordedOriginalName,
-        mimeType,
-        fileSize: file.size,
-        expectedSize: file.size,
-        expectedSha256: sha256,
-        durationSeconds: Number(durationSeconds) || 0,
-        durationFormatted: durationFormatted || '',
-        startTime: cleanStartTime,
-        confirmClassDuplicate: Boolean(confirmClassDuplicate),
-        fileBase64
-      },
-      file.size,
-      onProgress
+    const fallbackResult = await withNetworkRetry(
+      () =>
+        callAppsScriptUpload(
+          {
+            action: 'upload',
+            clientRequestId,
+            studentName: trimmedName,
+            phone: trimmedPhone,
+            location: cleanLocation,
+            originalFilename: recordedOriginalName,
+            mimeType,
+            fileSize: file.size,
+            expectedSize: file.size,
+            expectedSha256: sha256,
+            durationSeconds: Number(durationSeconds) || 0,
+            durationFormatted: durationFormatted || '',
+            startTime: cleanStartTime,
+            confirmClassDuplicate: Boolean(confirmClassDuplicate),
+            fileBase64
+          },
+          file.size,
+          onProgress
+        ),
+      { maxRetries: 2, onRetry: notifyRetry }
     );
 
     triggerPostUploadTasksInBackground(fallbackResult.postTaskTicket);
@@ -1193,9 +864,6 @@ export async function replaceStudentSong({
   }
 }
 
-/* ============================
- * AUTENTICAÇÃO DO ADMIN
- * ============================ */
 export async function restoreAdminSessionAndList() {
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
   if (!token) return null;
@@ -1225,7 +893,6 @@ export async function restoreAdminSessionAndList() {
     saveOfflineSubmissionsSnapshot(result);
     return result;
   } catch (err) {
-    // Se estiver sem internet no salão de eventos mas houver snapshot offline salvo, restaura a sessão offline!
     const isAuthError = String(err?.message || '').includes('Sessão');
     if (!isAuthError) {
       const snap = readOfflineSubmissionsSnapshot();
@@ -1248,7 +915,9 @@ export async function restoreAdminSessionAndList() {
 export async function signInAdmin(password) {
   if (getServiceMode() === 'demo') {
     if (password !== APP_CONFIG.demoAdminPassword) {
-      throw new Error(`Senha incorreta. No modo demonstração, use "${APP_CONFIG.demoAdminPassword}".`);
+      throw new Error(
+        `Senha incorreta. No modo demonstração, use "${APP_CONFIG.demoAdminPassword}".`
+      );
     }
     const token = 'demo-session';
     sessionStorage.setItem(SESSION_TOKEN_KEY, token);
@@ -1300,9 +969,6 @@ export async function signOutAdmin() {
   }
 }
 
-/* ============================
- * OPERAÇÕES DO PAINEL ADMIN
- * ============================ */
 export async function listSubmissions() {
   if (getServiceMode() === 'demo') {
     const records = await demoGetAllRecords();
@@ -1359,7 +1025,6 @@ export async function downloadSubmissionBlob(submission) {
     return cached;
   }
 
-  // Verifica cache permanente em IndexedDB (funciona 100% sem internet no salão!)
   const offlineBlob = await getOfflineAudioBlob(cacheKey);
   if (offlineBlob) {
     putCachedAudioBlob(cacheKey, offlineBlob);

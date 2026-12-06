@@ -14,12 +14,13 @@ function floatTo16BitPcm(float32Array) {
 
 self.onmessage = (event) => {
   try {
-    const { channels, sampleRate, kbps } = event.data;
-    const numChannels = channels.length >= 2 ? 2 : 1;
+    const { channels, sampleRate = 44100, kbps = 192 } = event.data;
     const leftPcm = floatTo16BitPcm(channels[0]);
-    const rightPcm = numChannels === 2 ? floatTo16BitPcm(channels[1]) : null;
+    const rightPcm =
+      channels.length >= 2 ? floatTo16BitPcm(channels[1]) : leftPcm;
 
-    const encoder = new Mp3Encoder(numChannels, sampleRate, kbps);
+    // Estéreo 192 kbps • 44.1 kHz (qualidade transparente para PA de evento)
+    const encoder = new Mp3Encoder(2, sampleRate, kbps);
     const chunkSize = 1152 * 8;
     const mp3Chunks = [];
     const totalSamples = leftPcm.length;
@@ -27,10 +28,8 @@ self.onmessage = (event) => {
 
     for (let i = 0; i < totalSamples; i += chunkSize) {
       const leftSlice = leftPcm.subarray(i, i + chunkSize);
-      const encoded =
-        numChannels === 2
-          ? encoder.encodeBuffer(leftSlice, rightPcm.subarray(i, i + chunkSize))
-          : encoder.encodeBuffer(leftSlice);
+      const rightSlice = rightPcm.subarray(i, i + chunkSize);
+      const encoded = encoder.encodeBuffer(leftSlice, rightSlice);
 
       if (encoded.length > 0) {
         mp3Chunks.push(new Uint8Array(encoded));
@@ -63,7 +62,7 @@ self.onmessage = (event) => {
   } catch (err) {
     self.postMessage({
       type: 'error',
-      message: err?.message || 'Falha ao otimizar MP3 no Web Worker.'
+      message: err?.message || 'Falha ao codificar MP3 192kbps no Web Worker.'
     });
   }
 };

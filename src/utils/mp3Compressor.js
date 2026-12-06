@@ -1,9 +1,15 @@
 /**
- * Compressor inteligente de áudio no navegador (Web Audio API + Web Worker MP3).
- * Reduz arquivos WAV / M4A / MP3 320kbps de 8–20 MB para ~1,5–2,3 MB em ~1 segundo,
- * acelerando o envio em redes móveis 3G/4G lentas em até 6x sem travar a interface!
+ * Compressor automático de alta fidelidade (192 kbps Estéreo • 44.1 kHz — padrão PA de eventos).
+ * Regras estritas:
+ * - SÓ ativa se o arquivo for > 6 MB OU estiver em formato sem compressão (.wav, .flac, .aiff, .aif).
+ * - Se já for .mp3, .m4a, .aac ou .ogg <= 6 MB, envia o arquivo original 100% intacto.
+ * - Se decodeAudioData ou o Web Worker falhar em qualquer formato/navegador (ex.: .aiff no Chrome
+ *   ou .ogg no iOS), faz fallback silencioso retornando o arquivo original sem travar o formando!
  */
-import { stripFileExtension } from './audioUtils.js';
+import { getFileExtension, stripFileExtension } from './audioUtils.js';
+
+const SIX_MB_BYTES = 6 * 1024 * 1024;
+const UNCOMPRESSED_EXTENSIONS = new Set(['.wav', '.flac', '.aiff', '.aif']);
 
 export function detectSlowNetwork() {
   if (typeof navigator === 'undefined') return false;
@@ -18,130 +24,137 @@ export function detectSlowNetwork() {
 
 export function shouldAutoOptimizeAudio(file) {
   if (!file) return false;
-  const slowNet = detectSlowNetwork();
-  const name = String(file.name || '').toLowerCase();
-  const isUncompressed = name.endsWith('.wav');
-  if (isUncompressed) return true;
-  // Em 3G/rede lenta, otimiza qualquer áudio acima de 1,4 MB; em 4G/Wi-Fi, acima de 3,2 MB
-  const thresholdBytes = slowNet ? 1.4 * 1024 * 1024 : 3.2 * 1024 * 1024;
-  return file.size > thresholdBytes;
+  const ext = getFileExtension(file.name);
+  if (UNCOMPRESSED_EXTENSIONS.has(ext)) return true;
+  return file.size > SIX_MB_BYTES;
 }
 
 /**
- * Decodifica e reamostra (via OfflineAudioContext nativo em C++) e codifica MP3 em Web Worker.
- * Retorna o File otimizado (ou o próprio `file` original caso já seja menor).
+ * Converte arquivos pesados (> 6 MB) ou sem compressão (.wav/.flac/.aiff) para
+ * MP3 192 kbps Estéreo (44.1 kHz) em Web Worker, com fallback silencioso para o original.
  */
 export async function compressAudioFileForFastUpload(file, { onProgress, signal } = {}) {
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  if (!AudioCtx || !OfflineCtx || typeof Worker === 'undefined') {
+  if (!shouldAutoOptimizeAudio(file)) {
     return { file, wasCompressed: false, savedRatio: 0 };
   }
 
-  const slowNet = detectSlowNetwork();
-  // Em 3G usamos 32kHz 80kbps (~600 KB/min, ultra rápido); em 4G/Wi-Fi usamos 44.1kHz 112kbps (~840 KB/min)
-  const targetSampleRate = slowNet ? 32000 : 44100;
-  const targetKbps = slowNet ? 80 : 112;
-  const targetChannels = slowNet ? 1 : 2;
-
-  const arrayBuffer = await file.arrayBuffer();
-  if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
-
-  const decodeCtx = new AudioCtx();
-  let decoded;
   try {
-    decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
-  } finally {
-    await decodeCtx.close().catch(() => {});
-  }
-
-  if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
-
-  // Estima tamanho final; se o arquivo atual já for quase tão pequeno quanto o alvo, não perde tempo!
-  const estimatedMp3Bytes = (decoded.duration * targetKbps * 1000) / 8;
-  if (file.size <= estimatedMp3Bytes * 1.22 && String(file.name || '').toLowerCase().endsWith('.mp3')) {
-    return { file, wasCompressed: false, savedRatio: 0 };
-  }
-
-  const outChannels = Math.min(targetChannels, decoded.numberOfChannels);
-  const frameCount = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
-  const offline = new OfflineCtx(outChannels, frameCount, targetSampleRate);
-  const src = offline.createBufferSource();
-  src.buffer = decoded;
-  src.connect(offline.destination);
-  src.start(0);
-  const rendered = await offline.startRendering();
-
-  if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
-
-  const channelBuffers = [];
-  const transferList = [];
-  for (let ch = 0; ch < outChannels; ch += 1) {
-    // Copia Float32Array para transferir com zero-copy ao Worker
-    const copy = new Float32Array(rendered.getChannelData(ch));
-    channelBuffers.push(copy);
-    transferList.push(copy.buffer);
-  }
-
-  const mp3Buffer = await new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./mp3EncoderWorker.js', import.meta.url), {
-      type: 'module'
-    });
-
-    const onAbort = () => {
-      worker.terminate();
-      reject(new DOMException('Cancelado', 'AbortError'));
-    };
-    if (signal) {
-      signal.addEventListener('abort', onAbort, { once: true });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!AudioCtx || !OfflineCtx || typeof Worker === 'undefined') {
+      return { file, wasCompressed: false, savedRatio: 0 };
     }
 
-    worker.onmessage = (e) => {
-      const msg = e.data;
-      if (msg.type === 'progress') {
-        onProgress?.(msg.percent);
-      } else if (msg.type === 'done') {
-        if (signal) signal.removeEventListener('abort', onAbort);
+    const TARGET_SAMPLE_RATE = 44100;
+    const TARGET_KBPS = 192;
+    const TARGET_CHANNELS = 2; // Estéreo real para som de evento/PA
+
+    const arrayBuffer = await file.arrayBuffer();
+    if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
+
+    const decodeCtx = new AudioCtx();
+    let decoded;
+    try {
+      decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+    } finally {
+      await decodeCtx.close().catch(() => {});
+    }
+
+    if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
+
+    const ext = getFileExtension(file.name);
+    const isUncompressed = UNCOMPRESSED_EXTENSIONS.has(ext);
+
+    // Se já for formato comprimido > 6 MB (ex.: faixa longa de 7 minutos em 128 kbps)
+    // onde 192 kbps ficaria maior ou igual, mantém o original intacto!
+    const estimatedMp3Bytes = (decoded.duration * TARGET_KBPS * 1000) / 8;
+    if (!isUncompressed && file.size <= estimatedMp3Bytes * 1.08) {
+      return { file, wasCompressed: false, savedRatio: 0 };
+    }
+
+    const frameCount = Math.max(1, Math.ceil(decoded.duration * TARGET_SAMPLE_RATE));
+    const offline = new OfflineCtx(TARGET_CHANNELS, frameCount, TARGET_SAMPLE_RATE);
+    const src = offline.createBufferSource();
+    src.buffer = decoded;
+    src.connect(offline.destination);
+    src.start(0);
+    const rendered = await offline.startRendering();
+
+    if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
+
+    const leftCopy = new Float32Array(rendered.getChannelData(0));
+    const rightCopy =
+      rendered.numberOfChannels >= 2
+        ? new Float32Array(rendered.getChannelData(1))
+        : new Float32Array(leftCopy);
+
+    const mp3Buffer = await new Promise((resolve, reject) => {
+      const worker = new Worker(new URL('./mp3EncoderWorker.js', import.meta.url), {
+        type: 'module'
+      });
+
+      const onAbort = () => {
         worker.terminate();
-        resolve(msg.mp3Buffer);
-      } else if (msg.type === 'error') {
-        if (signal) signal.removeEventListener('abort', onAbort);
-        worker.terminate();
-        reject(new Error(msg.message));
+        reject(new DOMException('Cancelado', 'AbortError'));
+      };
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
       }
+
+      worker.onmessage = (e) => {
+        const msg = e.data;
+        if (msg.type === 'progress') {
+          onProgress?.(msg.percent);
+        } else if (msg.type === 'done') {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          worker.terminate();
+          resolve(msg.mp3Buffer);
+        } else if (msg.type === 'error') {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          worker.terminate();
+          reject(new Error(msg.message));
+        }
+      };
+
+      worker.onerror = (err) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        worker.terminate();
+        reject(new Error(err?.message || 'Erro no worker MP3.'));
+      };
+
+      worker.postMessage(
+        {
+          channels: [leftCopy, rightCopy],
+          sampleRate: TARGET_SAMPLE_RATE,
+          kbps: TARGET_KBPS
+        },
+        [leftCopy.buffer, rightCopy.buffer]
+      );
+    });
+
+    // Só substitui se realmente reduziu o peso do arquivo
+    const minRatio = isUncompressed ? 0.98 : 0.9;
+    if (mp3Buffer.byteLength >= file.size * minRatio) {
+      return { file, wasCompressed: false, savedRatio: 0 };
+    }
+
+    const baseName = stripFileExtension(file.name) || 'musica';
+    const compressedFile = new File([mp3Buffer], `${baseName}.mp3`, {
+      type: 'audio/mpeg',
+      lastModified: Date.now()
+    });
+    const savedRatio = Math.max(0, 1 - compressedFile.size / file.size);
+
+    return {
+      file: compressedFile,
+      wasCompressed: true,
+      savedRatio
     };
-
-    worker.onerror = (err) => {
-      if (signal) signal.removeEventListener('abort', onAbort);
-      worker.terminate();
-      reject(new Error(err?.message || 'Erro no worker MP3.'));
-    };
-
-    worker.postMessage(
-      {
-        channels: channelBuffers,
-        sampleRate: targetSampleRate,
-        kbps: targetKbps
-      },
-      transferList
-    );
-  });
-
-  // Só usa a versão comprimida se economizar pelo menos 15% de bytes
-  if (mp3Buffer.byteLength >= file.size * 0.85) {
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw err;
+    }
+    // FALLBACK SILENCIOSO: qualquer incompatibilidade de codec/navegador envia o original intacto
     return { file, wasCompressed: false, savedRatio: 0 };
   }
-
-  const baseName = stripFileExtension(file.name) || 'musica';
-  const compressedFile = new File([mp3Buffer], `${baseName}.mp3`, {
-    type: 'audio/mpeg',
-    lastModified: Date.now()
-  });
-  const savedRatio = Math.max(0, 1 - compressedFile.size / file.size);
-
-  return {
-    file: compressedFile,
-    wasCompressed: true,
-    savedRatio
-  };
 }

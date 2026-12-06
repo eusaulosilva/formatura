@@ -7,7 +7,11 @@ const EXTENSION_TO_MIME = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.m4a': 'audio/mp4',
-  '.ogg': 'audio/ogg'
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff'
 };
 
 export function formatPhoneBR(value) {
@@ -120,8 +124,15 @@ export function validateAudioFile(file, config) {
   const mime = String(file.type || '').toLowerCase().trim();
   const allowedMimes = config.allowedMimeTypes || [];
   const isM4aVideoMime = ext === '.m4a' && mime === 'video/mp4';
+  const isGenericBinaryWithAllowedExt = mime === 'application/octet-stream' && allowedExts.includes(ext);
 
-  if (mime && !mime.startsWith('audio/') && !allowedMimes.includes(mime) && !isM4aVideoMime) {
+  if (
+    mime &&
+    !mime.startsWith('audio/') &&
+    !allowedMimes.includes(mime) &&
+    !isM4aVideoMime &&
+    !isGenericBinaryWithAllowedExt
+  ) {
     return {
       valid: false,
       error: 'O arquivo selecionado não parece ser um áudio válido.'
@@ -149,11 +160,39 @@ export function formatDuration(seconds) {
   return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+async function hasValidContainerMagicBytes(file, ext) {
+  try {
+    const slice = await file.slice(0, 16).arrayBuffer();
+    const bytes = new Uint8Array(slice);
+    if (bytes.length < 12) return false;
+    const ascii = (start, end) =>
+      String.fromCharCode(...Array.from(bytes.subarray(start, end)));
+
+    if (ext === '.aiff' || ext === '.aif') {
+      const form = ascii(0, 4);
+      const kind = ascii(8, 12);
+      return form === 'FORM' && (kind === 'AIFF' || kind === 'AIFC');
+    }
+    if (ext === '.flac') {
+      return ascii(0, 4) === 'fLaC';
+    }
+    if (ext === '.ogg') {
+      return ascii(0, 4) === 'OggS';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Verifica se o navegador consegue decodificar de fato o áudio e obter duração >= 1s.
  * Bloqueia arquivos corrompidos ou arquivos de outro tipo renomeados para .mp3.
+ * Para formatos válidos sem suporte nativo em certos navegadores (ex.: .aiff no Chrome
+ * ou .ogg no Safari/iOS), valida a assinatura binária real do cabeçalho para não travar o aluno.
  */
 export function inspectAudioPlayability(file, timeoutMs = 12000) {
+  const ext = getFileExtension(file?.name);
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const audio = document.createElement('audio');
@@ -185,11 +224,24 @@ export function inspectAudioPlayability(file, timeoutMs = 12000) {
       finish({
         valid: true,
         durationSeconds: rounded,
-        durationFormatted: formatDuration(rounded)
+        durationFormatted: formatDuration(rounded),
+        canPreviewNatively: true
       });
     };
 
-    const onError = () => {
+    const onError = async () => {
+      if (['.aiff', '.aif', '.flac', '.ogg'].includes(ext)) {
+        const validHeader = await hasValidContainerMagicBytes(file, ext);
+        if (validHeader) {
+          finish({
+            valid: true,
+            durationSeconds: 0,
+            durationFormatted: '—',
+            canPreviewNatively: false
+          });
+          return;
+        }
+      }
       finish({
         valid: false,
         error:
@@ -503,6 +555,170 @@ export function normalizeSongTitleForComparison(filename) {
     .replace(/[^a-z0-9]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Higieniza lista oficial de nomes (ao colar ou salvar):
+ * remove numerações ("1.", "02 -", "•", "*"), espaços extras, linhas vazias e nomes duplicados.
+ */
+export function parseAndCleanExpectedList(rawText) {
+  const lines = String(rawText || '').split(/\r?\n/);
+  const seen = new Set();
+  const names = [];
+  let duplicatesRemoved = 0;
+
+  for (const rawLine of lines) {
+    const cleaned = rawLine
+      .replace(/^[\s•\-*–—►▸▪]+/, '')
+      .replace(/^\(?\d{1,4}\)?\s*[.)\-–—:]\s*/, '')
+      .replace(/^[\s•\-*–—►▸▪]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+
+    if (!cleaned) continue;
+
+    const dedupKey = normalizeNameForComparison(cleaned) || cleaned.toLowerCase();
+    if (seen.has(dedupKey)) {
+      duplicatesRemoved += 1;
+      continue;
+    }
+    seen.add(dedupKey);
+    names.push(cleaned);
+  }
+
+  return { names, duplicatesRemoved };
+}
+
+/**
+ * Cruzamento inteligente e seguro entre lista oficial e envios do local:
+ * 1) Match exato normalizado (sem acentos nem preposições da/de/do/das/dos/e)
+ * 2) Primeiro nome igual + todos os tokens de um contidos no outro
+ * 3) Primeiro + último nome igual (nomes do meio omitidos), SOMENTE quando único
+ */
+export function matchExpectedAndSubmissions(expectedList, locSubmissions) {
+  const expEntries = expectedList.map((name, idx) => {
+    const norm = normalizeNameForComparison(name);
+    const tokens = norm ? norm.split(' ').filter((t) => t.length >= 2) : [];
+    const firstLastKey =
+      tokens.length >= 2 ? `${tokens[0]}|${tokens[tokens.length - 1]}` : '';
+    return { idx, name, norm, tokens, firstLastKey };
+  });
+
+  const subEntries = locSubmissions.map((sub, idx) => {
+    const norm = normalizeNameForComparison(sub.student_name);
+    const tokens = norm ? norm.split(' ').filter((t) => t.length >= 2) : [];
+    const firstLastKey =
+      tokens.length >= 2 ? `${tokens[0]}|${tokens[tokens.length - 1]}` : '';
+    return { idx, sub, norm, tokens, firstLastKey };
+  });
+
+  const matchedExpToSub = new Map();
+  const usedSubIdx = new Set();
+
+  for (const exp of expEntries) {
+    if (!exp.norm) continue;
+    const hit = subEntries.find((s) => !usedSubIdx.has(s.idx) && s.norm === exp.norm);
+    if (hit) {
+      matchedExpToSub.set(exp.idx, hit.sub);
+      usedSubIdx.add(hit.idx);
+    }
+  }
+
+  for (const exp of expEntries) {
+    if (matchedExpToSub.has(exp.idx) || exp.tokens.length < 2) continue;
+    const hit = subEntries.find((s) => {
+      if (usedSubIdx.has(s.idx) || s.tokens.length < 2) return false;
+      if (exp.tokens[0] !== s.tokens[0]) return false;
+      const allExpInSub = exp.tokens.every((t) => s.tokens.includes(t));
+      const allSubInExp = s.tokens.every((t) => exp.tokens.includes(t));
+      return allExpInSub || allSubInExp;
+    });
+    if (hit) {
+      matchedExpToSub.set(exp.idx, hit.sub);
+      usedSubIdx.add(hit.idx);
+    }
+  }
+
+  const remainingExp = expEntries.filter(
+    (e) => !matchedExpToSub.has(e.idx) && Boolean(e.firstLastKey)
+  );
+  const remainingSub = subEntries.filter(
+    (s) => !usedSubIdx.has(s.idx) && Boolean(s.firstLastKey)
+  );
+
+  const expFlCount = new Map();
+  remainingExp.forEach((e) => {
+    expFlCount.set(e.firstLastKey, (expFlCount.get(e.firstLastKey) || 0) + 1);
+  });
+  const subFlCount = new Map();
+  remainingSub.forEach((s) => {
+    subFlCount.set(s.firstLastKey, (subFlCount.get(s.firstLastKey) || 0) + 1);
+  });
+
+  for (const exp of remainingExp) {
+    if (expFlCount.get(exp.firstLastKey) !== 1) continue;
+    if (subFlCount.get(exp.firstLastKey) !== 1) continue;
+    const hit = remainingSub.find(
+      (s) => !usedSubIdx.has(s.idx) && s.firstLastKey === exp.firstLastKey
+    );
+    if (hit) {
+      matchedExpToSub.set(exp.idx, hit.sub);
+      usedSubIdx.add(hit.idx);
+    }
+  }
+
+  const sent = [];
+  const missing = [];
+  for (const exp of expEntries) {
+    const sub = matchedExpToSub.get(exp.idx);
+    if (sub) {
+      sent.push({ expectedName: exp.name, submission: sub });
+    } else {
+      missing.push(exp.name);
+    }
+  }
+
+  const matchedSubNorms = new Set(
+    sent.map((item) => normalizeNameForComparison(item.submission.student_name)).filter(Boolean)
+  );
+
+  const unlisted = subEntries
+    .filter((s) => {
+      if (usedSubIdx.has(s.idx)) return false;
+      if (s.norm && matchedSubNorms.has(s.norm)) return false;
+      return true;
+    })
+    .map((s) => s.sub);
+
+  return { sent, missing, unlisted };
+}
+
+/**
+ * Detecta navegadores internos (WebViews do WhatsApp, Instagram, Facebook, TikTok).
+ */
+export function detectInAppBrowser() {
+  if (typeof navigator === 'undefined') return null;
+  const ua = String(navigator.userAgent || '');
+  if (/WhatsApp/i.test(ua)) return 'WhatsApp';
+  if (/Instagram/i.test(ua)) return 'Instagram';
+  if (/FBAN|FBAV|FB_IAB|Messenger/i.test(ua)) return 'Facebook / Messenger';
+  if (/TikTok|BytedanceWebview|musical_ly/i.test(ua)) return 'TikTok';
+  if (/\bwv\b|WebView/i.test(ua) && /Android/i.test(ua)) return 'navegador interno do aplicativo';
+  return null;
+}
+
+export async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
 }
 
 export function slugify(text) {
