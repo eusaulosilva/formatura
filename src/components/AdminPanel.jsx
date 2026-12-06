@@ -76,7 +76,7 @@ export default function AdminPanel() {
   const [loginLoading, setLoginLoading] = useState(false);
 
   const [submissions, setSubmissions] = useState([]);
-  const [siteSettings, setSiteSettings] = useState(() => getCachedFormStatus());
+  const [siteSettings, setSiteSettings] = useState(() => getCachedFormStatus() || {});
   const [loadingList, setLoadingList] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 

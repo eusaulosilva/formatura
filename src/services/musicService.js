@@ -168,7 +168,8 @@ function normalizeSettingsPayload(raw = {}) {
     notifyOnUpload: Boolean(raw.notifyOnUpload),
     lastEmailError: String(raw.lastEmailError || '').trim(),
     expectedStudents:
-      raw.expectedStudents && typeof raw.expectedStudents === 'object' ? raw.expectedStudents : {}
+      raw.expectedStudents && typeof raw.expectedStudents === 'object' ? raw.expectedStudents : {},
+    loadedFromServer: Boolean(raw.loadedFromServer)
   };
 }
 
@@ -195,10 +196,10 @@ export function getCachedFormStatus() {
     const raw =
       localStorage.getItem(PUBLIC_SETTINGS_CACHE_KEY) ||
       sessionStorage.getItem(PUBLIC_SETTINGS_CACHE_KEY);
-    if (!raw) return null;
-    return normalizeSettingsPayload(JSON.parse(raw));
+    if (!raw) return normalizeSettingsPayload({ loadedFromServer: false });
+    return normalizeSettingsPayload({ ...JSON.parse(raw), loadedFromServer: true });
   } catch {
-    return null;
+    return normalizeSettingsPayload({ loadedFromServer: false });
   }
 }
 

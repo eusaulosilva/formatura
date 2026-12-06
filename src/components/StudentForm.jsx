@@ -46,8 +46,8 @@ export default function StudentForm() {
   const [activeTab, setActiveTab] = useState('submit');
   const [isEditActive, setIsEditActive] = useState(false);
 
-  const [siteSettings, setSiteSettings] = useState(() => getCachedFormStatus());
-  const [statusLoading, setStatusLoading] = useState(() => !getCachedFormStatus().loadedFromServer);
+  const [siteSettings, setSiteSettings] = useState(() => getCachedFormStatus() || {});
+  const [statusLoading, setStatusLoading] = useState(() => !getCachedFormStatus()?.loadedFromServer);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [location, setLocation] = useState('');
