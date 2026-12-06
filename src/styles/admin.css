@@ -579,6 +579,8 @@
 .modal-card {
   width: 100%;
   max-width: 460px;
+  max-height: 90vh;
+  overflow-y: auto;
   background: var(--bg-card-solid);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
@@ -1853,13 +1855,58 @@ button.stat-card-btn.active {
   flex: 1;
 }
 
-/* === Editor e ações das Mensagens WhatsApp === */
-.template-card-actions {
+/* === Editor, accordion e ações das Mensagens WhatsApp === */
+.template-accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.template-accordion-trigger strong {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  flex-wrap: wrap;
+  font-size: 0.92rem;
+  color: #f8fafc;
+}
+
+.template-accordion-trigger p {
+  margin: 0.18rem 0 0;
+  font-size: 0.78rem;
+  color: #94a3b8;
+}
+
+.template-chevron {
+  color: #e6b85c;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.template-accordion-body {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.template-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  flex-wrap: wrap;
 }
 
 .template-editor {

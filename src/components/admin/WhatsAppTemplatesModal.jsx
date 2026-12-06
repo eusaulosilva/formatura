@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   MessageCircle,
   RotateCcw,
@@ -33,6 +35,7 @@ export default function WhatsAppTemplatesModal({
   showToast,
 }) {
   const [selectedLoc, setSelectedLoc] = useState(locations[0] || '');
+  const [expandedId, setExpandedId] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [customTexts, setCustomTexts] = useState({});
   const [selectedStudentId, setSelectedStudentId] = useState('');
@@ -41,9 +44,14 @@ export default function WhatsAppTemplatesModal({
   useEffect(() => {
     if (isOpen) {
       setSelectedLoc((prev) => prev || locations[0] || '');
+      setExpandedId('');
       setCopiedId('');
     }
   }, [isOpen, locations]);
+
+  const toggleExpand = (id) => {
+    setExpandedId((cur) => (cur === id ? '' : id));
+  };
 
   const formLink = `${window.location.origin}${window.location.pathname}`;
   const eventTitle = siteSettings.eventName || 'Formatura';
@@ -228,49 +236,64 @@ export default function WhatsAppTemplatesModal({
             const text = getTemplateText(tpl);
             const isModified = customTexts[`${loc}::${tpl.id}`] !== undefined;
             const isCopied = copiedId === tpl.id;
+            const isOpenCard = expandedId === tpl.id;
             return (
               <div key={tpl.id} className="template-card">
-                <div className="template-card-head">
+                <button
+                  type="button"
+                  className="template-accordion-trigger"
+                  aria-expanded={isOpenCard}
+                  onClick={() => toggleExpand(tpl.id)}
+                >
                   <div>
                     <strong>{tpl.title}</strong>
                     <p>{tpl.desc}</p>
                   </div>
-                  <div className="template-card-actions">
-                    {isModified && (
+                  <span className="template-chevron" aria-hidden="true">
+                    {isOpenCard ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                  </span>
+                </button>
+
+                {isOpenCard && (
+                  <div className="template-accordion-body">
+                    <textarea
+                      className="template-editor"
+                      rows={Math.min(9, Math.max(4, text.split('\n').length + 1))}
+                      value={text}
+                      onChange={(e) => handleEditTemplate(tpl.id, e.target.value)}
+                    />
+                    <div className="template-card-actions">
+                      {isModified && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleResetTemplate(tpl.id)}
+                          title="Restaurar texto automático"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Restaurar</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => handleResetTemplate(tpl.id)}
-                        title="Restaurar texto automático"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleCopy(tpl.id, text)}
                       >
-                        <RotateCcw size={13} />
+                        {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                        <span>{isCopied ? 'Copiado!' : 'Copiar'}</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => handleCopy(tpl.id, text)}
-                    >
-                      {isCopied ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{isCopied ? 'Copiado!' : 'Copiar'}</span>
-                    </button>
-                    <a
-                      href={buildWhatsAppShareUrl(text)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn btn-whatsapp btn-sm"
-                    >
-                      <Send size={13} />
-                      <span>Enviar no Whats</span>
-                    </a>
+                      <a
+                        href={buildWhatsAppShareUrl(text)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-whatsapp btn-sm"
+                      >
+                        <Send size={13} />
+                        <span>Enviar no Whats</span>
+                      </a>
+                    </div>
                   </div>
-                </div>
-                <textarea
-                  className="template-editor"
-                  rows={Math.min(10, Math.max(4, text.split('\n').length + 1))}
-                  value={text}
-                  onChange={(e) => handleEditTemplate(tpl.id, e.target.value)}
-                />
+                )}
               </div>
             );
           })}
@@ -278,61 +301,74 @@ export default function WhatsAppTemplatesModal({
           {/* Mensagem individual direta para um formando */}
           {locSubmissions.length > 0 && selectedStudent && (
             <div className="template-card template-card-individual">
-              <div className="template-card-head">
+              <button
+                type="button"
+                className="template-accordion-trigger"
+                aria-expanded={expandedId === 'individual'}
+                onClick={() => toggleExpand('individual')}
+              >
                 <div>
-                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <strong>
                     <User size={14} />
                     5. Mensagem Individual Direta
                   </strong>
                   <p>Escolha o formando e envie direto para o número dele no WhatsApp.</p>
                 </div>
-                <div className="template-card-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => handleCopy('individual', individualText)}
-                  >
-                    {copiedId === 'individual' ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedId === 'individual' ? 'Copiado!' : 'Copiar'}</span>
-                  </button>
-                  <a
-                    href={buildWhatsAppLink(selectedStudent.phone, individualText)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-whatsapp btn-sm"
-                  >
-                    <Send size={13} />
-                    <span>Enviar p/ {selectedStudent.student_name.split(' ')[0]}</span>
-                  </a>
+                <span className="template-chevron" aria-hidden="true">
+                  {expandedId === 'individual' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                </span>
+              </button>
+
+              {expandedId === 'individual' && (
+                <div className="template-accordion-body">
+                  <div className="template-individual-controls">
+                    <select
+                      className="input-control"
+                      aria-label="Selecionar formando"
+                      value={selectedStudent.id}
+                      onChange={(e) => setSelectedStudentId(e.target.value)}
+                    >
+                      {locSubmissions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.student_name} ({s.phone})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="input-control"
+                      aria-label="Motivo da mensagem"
+                      value={individualReason}
+                      onChange={(e) => setIndividualReason(e.target.value)}
+                    >
+                      <option value="confirmed">Confirmar música conferida</option>
+                      <option value="duplicate">Avisar sobre música repetida</option>
+                      <option value="adjust">Pedir ajuste / confirmação</option>
+                    </select>
+                  </div>
+
+                  <pre className="template-preview">{individualText}</pre>
+
+                  <div className="template-card-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleCopy('individual', individualText)}
+                    >
+                      {copiedId === 'individual' ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copiedId === 'individual' ? 'Copiado!' : 'Copiar'}</span>
+                    </button>
+                    <a
+                      href={buildWhatsAppLink(selectedStudent.phone, individualText)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-whatsapp btn-sm"
+                    >
+                      <Send size={13} />
+                      <span>Enviar p/ {selectedStudent.student_name.split(' ')[0]}</span>
+                    </a>
+                  </div>
                 </div>
-              </div>
-
-              <div className="template-individual-controls">
-                <select
-                  className="input-control"
-                  aria-label="Selecionar formando"
-                  value={selectedStudent.id}
-                  onChange={(e) => setSelectedStudentId(e.target.value)}
-                >
-                  {locSubmissions.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.student_name} ({s.phone})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="input-control"
-                  aria-label="Motivo da mensagem"
-                  value={individualReason}
-                  onChange={(e) => setIndividualReason(e.target.value)}
-                >
-                  <option value="confirmed">Confirmar música conferida</option>
-                  <option value="duplicate">Avisar sobre música repetida</option>
-                  <option value="adjust">Pedir ajuste / confirmação</option>
-                </select>
-              </div>
-
-              <pre className="template-preview">{individualText}</pre>
+              )}
             </div>
           )}
         </div>
