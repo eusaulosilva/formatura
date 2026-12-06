@@ -385,7 +385,6 @@ export default function StudentForm() {
     } catch (err) {
       if (err?.code === 'CLASS_DUPLICATE') {
         setClassDuplicateInfo({
-          matchedStudent: err.matchedStudent || 'outro formando',
           matchedSong: err.matchedSong || selectedFile.name,
           message: err.message,
         });
@@ -672,15 +671,14 @@ export default function StudentForm() {
               <div className="duplicate-confirm-card" role="alert">
                 <div className="duplicate-confirm-head">
                   <AlertCircle size={18} />
-                  <strong>Música já enviada por outro formando</strong>
+                  <strong>Música já enviada anteriormente ({location})</strong>
                 </div>
                 <p>
-                  <strong>{classDuplicateInfo.matchedStudent}</strong> já enviou uma música parecida ou idêntica (
-                  <em>{classDuplicateInfo.matchedSong}</em>) para <strong>{location}</strong>.
+                  Atenção: esta música já existe nos envios de <strong>{location}</strong> — ela está repetida.
                 </p>
                 <p className="duplicate-confirm-sub">
-                  Se desejar, você pode trocar o arquivo acima ou confirmar que quer enviar esta música mesmo assim
-                  (a organização também será avisada).
+                  Se desejar, você pode trocar o arquivo acima ou enviar mesmo assim (a organização também verá o aviso
+                  de música repetida).
                 </p>
                 <div className="duplicate-confirm-actions">
                   <button

@@ -455,10 +455,8 @@ export default function LookupAndEditTab({
                             <strong>Música já escolhida na turma ({item.location})</strong>
                           </div>
                           <p>
-                            Outro formando (<strong>{editDupWarning.matchedStudent}</strong>) já
-                            enviou esta música
-                            {editDupWarning.matchedSong ? ` ("${editDupWarning.matchedSong}")` : ''}
-                            . Deseja escolher outra ou substituir mesmo assim?
+                            Esta música já foi enviada anteriormente na turma ({item.location}). Deseja escolher outra
+                            ou substituir mesmo assim?
                           </p>
                           <div className="class-dup-actions">
                             <button

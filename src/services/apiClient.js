@@ -27,12 +27,13 @@ export function parseClassDuplicateError(err) {
   const msg = String(err?.message || '');
   if (!msg.startsWith('CLASS_DUPLICATE:')) return null;
   const raw = msg.slice('CLASS_DUPLICATE:'.length);
-  const [matchedStudent, matchedSong] = raw.split('||');
+  const parts = raw.split('||');
+  const matchedSong = parts.length > 1 ? parts[1] : parts[0];
   const structured = new Error(
-    `Outro formando deste local (${matchedStudent || 'colega da turma'}) já enviou esta mesma música (${matchedSong || 'arquivo igual'}).`
+    `Esta música já foi enviada anteriormente neste local${matchedSong ? ` (${matchedSong})` : ''}.`
   );
   structured.code = 'CLASS_DUPLICATE';
-  structured.matchedStudent = matchedStudent || 'Colega da turma';
+  structured.matchedStudent = '';
   structured.matchedSong = matchedSong || '';
   return structured;
 }

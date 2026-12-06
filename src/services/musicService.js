@@ -437,10 +437,10 @@ export async function submitStudentSong({
       );
       if (duplicate) {
         const dupErr = new Error(
-          `Esta mesma música já foi enviada anteriormente para "${trimmedName}" na pasta ${cleanLocation} (${duplicate.download_filename}).`
+          `Esta mesma música já foi enviada anteriormente na pasta ${cleanLocation}.`
         );
         dupErr.code = 'CLASS_DUPLICATE';
-        dupErr.matchedStudent = trimmedName;
+        dupErr.matchedStudent = '';
         dupErr.matchedSong = duplicate.download_filename;
         throw dupErr;
       }
@@ -454,10 +454,10 @@ export async function submitStudentSong({
       );
       if (classDup) {
         const dupErr = new Error(
-          `Outro formando de ${cleanLocation} (${classDup.matchedStudent}) já enviou esta mesma música (${classDup.matchedSong}).`
+          `Esta mesma música já foi enviada anteriormente para ${cleanLocation}.`
         );
         dupErr.code = 'CLASS_DUPLICATE';
-        dupErr.matchedStudent = classDup.matchedStudent;
+        dupErr.matchedStudent = '';
         dupErr.matchedSong = classDup.matchedSong;
         throw dupErr;
       }
@@ -754,10 +754,10 @@ export async function replaceStudentSong({
       );
       if (classDup) {
         const dupErr = new Error(
-          `Outro formando de ${match.location} (${classDup.matchedStudent}) já enviou esta mesma música (${classDup.matchedSong}).`
+          `Esta mesma música já foi enviada anteriormente para ${match.location}.`
         );
         dupErr.code = 'CLASS_DUPLICATE';
-        dupErr.matchedStudent = classDup.matchedStudent;
+        dupErr.matchedStudent = '';
         dupErr.matchedSong = classDup.matchedSong;
         throw dupErr;
       }
