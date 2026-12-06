@@ -2026,3 +2026,20 @@ button.stat-card.active {
     grid-template-columns: 1fr;
   }
 }
+
+.input-with-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-with-icon .input-icon {
+  position: absolute;
+  left: 12px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.input-with-icon .input-control {
+  padding-left: 36px;
+}

@@ -53,7 +53,7 @@ export default function EditSubmissionModal({
             <input
               id="editBaseName"
               type="text"
-              className="text-input"
+              className="input-control"
               value={newBaseName}
               onChange={(e) => setNewBaseName(e.target.value)}
               required
@@ -66,7 +66,7 @@ export default function EditSubmissionModal({
             </label>
             <select
               id="editLocation"
-              className="text-input"
+              className="input-control"
               value={newLocation}
               onChange={(e) => setNewLocation(e.target.value)}
             >
@@ -79,10 +79,10 @@ export default function EditSubmissionModal({
           </div>
 
           <div className="modal-footer-actions">
-            <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancelar
             </button>
-            <button type="submit" className="btn-primary" disabled={saving || !newBaseName.trim()}>
+            <button type="submit" className="btn btn-primary" disabled={saving || !newBaseName.trim()}>
               {saving ? (
                 <>
                   <Loader2 size={15} className="spin" />

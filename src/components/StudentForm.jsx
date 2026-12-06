@@ -407,9 +407,9 @@ export default function StudentForm() {
     if (location) {
       const dl = getEffectiveDeadlineForLocation(siteSettings, location);
       if (dl) {
-        const diff = new Date(dl).getTime() - nowMs;
-        if (diff > 0) {
-          return `${location}: prazo até ${formatDateBR(dl)} • faltam ${formatCountdownBR(dl, nowMs)}`;
+        const cd = formatCountdownBR(dl, nowMs);
+        if (cd && !cd.expired) {
+          return `${location}: prazo até ${formatDateBR(dl)} • faltam ${cd.text}`;
         }
       }
     }
@@ -418,26 +418,28 @@ export default function StudentForm() {
       .filter((x) => x.dl)
       .sort((a, b) => new Date(a.dl).getTime() - new Date(b.dl).getTime())[0];
     if (nextOpen) {
-      return `${nextOpen.loc}: prazo até ${formatDateBR(nextOpen.dl)} • faltam ${formatCountdownBR(nextOpen.dl, nowMs)}`;
+      const cd = formatCountdownBR(nextOpen.dl, nowMs);
+      if (cd && !cd.expired) {
+        return `${nextOpen.loc}: prazo até ${formatDateBR(nextOpen.dl)} • faltam ${cd.text}`;
+      }
     }
     return '';
   }, [location, siteSettings, nowMs, openLocations]);
 
   return (
-    <div className="page-shell">
-      <div className="bg-glow bg-glow-1" aria-hidden="true" />
-      <div className="bg-glow bg-glow-2" aria-hidden="true" />
-
-      <main className="container">
+    <div className="page-wrapper">
+      <div className="form-container">
         <header className="hero-header">
-          {siteSettings.logoDataUrl ? (
-            <img
-              src={siteSettings.logoDataUrl}
-              alt={siteSettings.eventName || APP_CONFIG.eventName}
-              className="hero-logo"
-            />
+          {siteSettings.logoUrl ? (
+            <div className="hero-logo-wrap">
+              <img
+                src={siteSettings.logoUrl}
+                alt={siteSettings.eventName || APP_CONFIG.eventName}
+                className="hero-logo-img"
+              />
+            </div>
           ) : (
-            <div className="hero-badge" aria-hidden="true">
+            <div className="hero-icon" aria-hidden="true">
               <GraduationCap size={28} />
             </div>
           )}
@@ -446,23 +448,23 @@ export default function StudentForm() {
           <p className="hero-subtitle">{siteSettings.eventSubtitle || APP_CONFIG.eventSubtitle}</p>
 
           {deadlineSummary && !allClosed && (
-            <div className="hero-deadline-pill">
+            <div className="deadline-pill">
               <Clock3 size={14} />
               <span>{deadlineSummary}</span>
             </div>
           )}
 
           {serviceMode === 'demo' && (
-            <div className="demo-banner">
+            <div className="mode-banner" style={{ marginTop: '0.85rem' }}>
               <Info size={14} />
               <span>Modo demonstração local (configure a URL do Apps Script para envio em produção).</span>
             </div>
           )}
 
-          <nav className="student-tabs" aria-label="Modo de acesso">
+          <nav className="public-tabs" aria-label="Modo de acesso">
             <button
               type="button"
-              className={`student-tab ${activeTab === 'submit' ? 'active' : ''}`}
+              className={`public-tab ${activeTab === 'submit' ? 'active' : ''}`}
               onClick={() => setActiveTab('submit')}
               disabled={isSubmitting}
             >
@@ -471,7 +473,7 @@ export default function StudentForm() {
             </button>
             <button
               type="button"
-              className={`student-tab ${activeTab === 'lookup' ? 'active' : ''}`}
+              className={`public-tab ${activeTab === 'lookup' ? 'active' : ''}`}
               onClick={() => setActiveTab('lookup')}
               disabled={isSubmitting}
             >
@@ -506,7 +508,7 @@ export default function StudentForm() {
             onSendAnother={handleSendAnother}
           />
         ) : allClosed ? (
-          <section className="card closed-card">
+          <section className="card closed-state">
             <div className="closed-icon">
               <Clock3 size={28} />
             </div>
@@ -514,7 +516,7 @@ export default function StudentForm() {
             <p>{siteSettings.closedMessage || 'O prazo de envio de músicas foi encerrado pela organização.'}</p>
             <button
               type="button"
-              className="btn-secondary"
+              className="btn btn-secondary"
               onClick={() => setActiveTab('lookup')}
             >
               <Search size={15} />
@@ -522,7 +524,7 @@ export default function StudentForm() {
             </button>
           </section>
         ) : (
-          <form className="card form-card" onSubmit={handleSubmit} noValidate>
+          <form className="card" onSubmit={handleSubmit} noValidate>
             <div className="instructions-box">
               <div className="instructions-title">
                 <Info size={15} />
@@ -571,13 +573,13 @@ export default function StudentForm() {
 
             <div className="field-group">
               <label htmlFor="studentName" className="field-label">
-                Nome completo do formando
-                <span className="required-tag">Obrigatório</span>
+                <span>Nome completo do formando</span>
+                <span className="field-hint">Obrigatório</span>
               </label>
               <input
                 id="studentName"
                 type="text"
-                className="text-input"
+                className="input-control"
                 placeholder="Ex.: Maria Eduarda Silva Santos"
                 value={studentName}
                 onChange={(e) => setStudentName(e.target.value)}
@@ -587,61 +589,56 @@ export default function StudentForm() {
               />
             </div>
 
-            <div className="field-row-2">
-              <div className="field-group">
-                <label htmlFor="studentPhone" className="field-label">
-                  WhatsApp (com DDD)
-                  <span className="required-tag">Obrigatório</span>
-                </label>
-                <input
-                  id="studentPhone"
-                  type="tel"
-                  inputMode="numeric"
-                  className="text-input"
-                  placeholder="(77) 99999-9999"
-                  value={phone}
-                  onChange={(e) => setPhone(formatPhoneBR(e.target.value))}
-                  autoComplete="tel"
-                  disabled={isSubmitting}
-                  required
-                />
-              </div>
+            <div className="field-group">
+              <label htmlFor="studentPhone" className="field-label">
+                <span>WhatsApp (com DDD)</span>
+                <span className="field-hint">Obrigatório</span>
+              </label>
+              <input
+                id="studentPhone"
+                type="tel"
+                inputMode="numeric"
+                className="input-control"
+                placeholder="(77) 99999-9999"
+                value={phone}
+                onChange={(e) => setPhone(formatPhoneBR(e.target.value))}
+                autoComplete="tel"
+                disabled={isSubmitting}
+                required
+              />
+            </div>
 
-              <div className="field-group">
-                <label htmlFor="songArtist" className="field-label">
-                  Artista / Cantor(a)
-                  <span className="optional-tag">Opcional</span>
-                </label>
-                <input
-                  id="songArtist"
-                  type="text"
-                  className="text-input"
-                  placeholder="Ex.: Alok, Coldplay, Gusttavo Lima..."
-                  value={songArtist}
-                  onChange={(e) => setSongArtist(e.target.value)}
-                  disabled={isSubmitting}
-                />
-              </div>
+            <div className="field-group">
+              <label htmlFor="songArtist" className="field-label">
+                <span>Artista / Cantor(a)</span>
+                <span className="field-hint">Opcional</span>
+              </label>
+              <input
+                id="songArtist"
+                type="text"
+                className="input-control"
+                placeholder="Ex.: Alok, Coldplay, Gusttavo Lima..."
+                value={songArtist}
+                onChange={(e) => setSongArtist(e.target.value)}
+                disabled={isSubmitting}
+              />
             </div>
 
             <div className="field-group">
               <label htmlFor="songTitle" className="field-label">
-                Nome da música
-                <span className="required-tag">Obrigatório</span>
+                <span>Nome da música</span>
+                <span className="field-hint">Obrigatório</span>
               </label>
-              <div className="input-with-icon">
-                <Music size={16} className="input-icon" />
-                <input
-                  id="songTitle"
-                  type="text"
-                  className="text-input with-icon"
-                  placeholder="Ex.: Viva La Vida"
-                  value={songTitle}
-                  onChange={(e) => setSongTitle(e.target.value)}
-                  disabled={isSubmitting}
-                  required
-                />
-              </div>
+              <input
+                id="songTitle"
+                type="text"
+                className="input-control"
+                placeholder="Ex.: Viva La Vida"
+                value={songTitle}
+                onChange={(e) => setSongTitle(e.target.value)}
+                disabled={isSubmitting}
+                required
+              />
             </div>
 
             <AudioUploadField
@@ -682,7 +679,7 @@ export default function StudentForm() {
             />
 
             {errorMessage && (
-              <div className="error-alert" role="alert">
+              <div className="alert alert-error" role="alert">
                 <AlertCircle size={16} />
                 <span>{errorMessage}</span>
               </div>
@@ -709,7 +706,7 @@ export default function StudentForm() {
 
             <button
               type="submit"
-              className="btn-primary submit-btn"
+              className="btn btn-primary btn-block"
               disabled={isSubmitting || validatingAudio}
             >
               {isSubmitting ? (
@@ -725,7 +722,7 @@ export default function StudentForm() {
               )}
             </button>
 
-            <p className="privacy-note">
+            <p className="field-hint" style={{ textAlign: 'center', marginTop: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>
               <ShieldCheck size={14} />
               <span>
                 Seus dados serão usados exclusivamente pela organização do evento para a reprodução da sua entrada na
@@ -736,14 +733,13 @@ export default function StudentForm() {
         )}
 
         {!isEditActive && (
-          <footer className="site-footer">
+          <footer className="page-footer">
             <span>{siteSettings.eventName || APP_CONFIG.eventName}</span>
-            <a href="#/admin" className="footer-admin-link">
-              Área da organização
-            </a>
+            {' • '}
+            <a href="#/admin">Área da organização</a>
           </footer>
         )}
-      </main>
+      </div>
     </div>
   );
 }

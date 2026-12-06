@@ -186,7 +186,7 @@ export default function ClassChecklistModal({
               {cleanedDraftList.length > 0 && (
                 <button
                   type="button"
-                  className="btn-ghost-sm"
+                  className="btn btn-ghost btn-sm"
                   onClick={() => setEditorExpanded((v) => !v)}
                 >
                   {editorExpanded ? (
@@ -216,7 +216,7 @@ export default function ClassChecklistModal({
                 />
                 <button
                   type="button"
-                  className={`btn-primary checklist-save-btn ${hasUnsavedChanges ? 'pulse-save' : ''}`}
+                  className={`btn btn-primary checklist-save-btn ${hasUnsavedChanges ? 'pulse-save' : ''}`}
                   onClick={handleSave}
                   disabled={isSaving}
                 >
@@ -263,7 +263,8 @@ export default function ClassChecklistModal({
               <Search size={15} className="input-icon" />
               <input
                 type="search"
-                className="text-input with-icon"
+                className="input-control"
+                style={{ paddingLeft: '36px' }}
                 placeholder="Buscar formando nas listas..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}

@@ -40,7 +40,8 @@ export default function AdminToolbar({
           <Search size={16} className="input-icon" />
           <input
             type="search"
-            className="text-input with-icon"
+            className="input-control"
+            style={{ paddingLeft: '36px' }}
             placeholder="Buscar formando, música, artista, protocolo ou telefone..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -49,7 +50,7 @@ export default function AdminToolbar({
         </div>
 
         <select
-          className="text-input admin-filter-select"
+          className="input-control admin-filter-select"
           value={locationFilter}
           onChange={(e) => onLocationFilterChange(e.target.value)}
           aria-label="Filtrar por local"
@@ -63,7 +64,7 @@ export default function AdminToolbar({
         </select>
 
         <select
-          className="text-input admin-filter-select"
+          className="input-control admin-filter-select"
           value={reviewFilter}
           onChange={(e) => onReviewFilterChange(e.target.value)}
           aria-label="Filtrar por conferência"
@@ -74,7 +75,7 @@ export default function AdminToolbar({
         </select>
 
         <select
-          className="text-input admin-filter-select"
+          className="input-control admin-filter-select"
           value={sortBy}
           onChange={(e) => onSortChange(e.target.value)}
           aria-label="Ordenar envios"
@@ -87,17 +88,17 @@ export default function AdminToolbar({
 
       <div className="admin-actions-row">
         <div className="admin-quick-tools">
-          <button type="button" className="btn-secondary btn-sm" onClick={onOpenChecklist}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenChecklist}>
             <Users size={15} />
             <span>Checklist da Turma</span>
           </button>
-          <button type="button" className="btn-secondary btn-sm" onClick={onOpenTemplates}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenTemplates}>
             <MessageCircle size={15} />
             <span>Mensagens WhatsApp</span>
           </button>
           <button
             type="button"
-            className="btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm"
             onClick={onPrintList}
             disabled={totalFiltered === 0}
           >
@@ -106,7 +107,7 @@ export default function AdminToolbar({
           </button>
           <button
             type="button"
-            className="btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm"
             onClick={onExportCsv}
             disabled={totalFiltered === 0}
           >
@@ -130,7 +131,7 @@ export default function AdminToolbar({
           </label>
           <button
             type="button"
-            className="btn-primary btn-sm"
+            className="btn btn-primary btn-sm"
             onClick={onDownloadZip}
             disabled={downloadingZip || totalFiltered === 0}
           >

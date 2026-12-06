@@ -478,10 +478,12 @@ export default function AdminPanel() {
 
   if (checkingSession) {
     return (
-      <div className="page-shell">
-        <div className="admin-loading-screen">
-          <Loader2 size={28} className="spin" />
-          <span>Verificando sessão da organização...</span>
+      <div className="page-wrapper">
+        <div className="login-wrapper">
+          <div className="card login-card" style={{ textAlign: 'center', padding: '2.5rem' }}>
+            <Loader2 size={28} className="spin" style={{ marginBottom: '0.75rem', color: '#e6b85c' }} />
+            <p style={{ margin: 0, color: '#cbd5e1' }}>Verificando sessão da organização...</p>
+          </div>
         </div>
       </div>
     );
@@ -518,8 +520,7 @@ export default function AdminPanel() {
   );
 
   return (
-    <div className="page-shell admin-shell">
-      <div className="bg-glow bg-glow-1" aria-hidden="true" />
+    <div className="page-wrapper admin-shell">
 
       <main className="admin-container">
         <header className="admin-header">
@@ -534,7 +535,7 @@ export default function AdminPanel() {
           </div>
 
           <div className="admin-header-actions">
-            <a href="#/" className="btn-secondary btn-sm">
+            <a href="#/" className="btn btn-secondary btn-sm">
               <ArrowLeft size={15} />
               <span>Formulário</span>
             </a>
@@ -547,20 +548,20 @@ export default function AdminPanel() {
               <Disc3 size={16} />
               <span>Modo DJ ao Vivo</span>
             </button>
-            <button type="button" className="btn-secondary btn-sm" onClick={() => setShowSettingsModal(true)}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowSettingsModal(true)}>
               <Settings size={15} />
               <span>Configurações</span>
             </button>
             <button
               type="button"
-              className="btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm"
               onClick={handleRefresh}
               disabled={loadingList}
             >
               <RefreshCw size={15} className={loadingList ? 'spin' : ''} />
               <span>Atualizar</span>
             </button>
-            <button type="button" className="btn-ghost-sm" onClick={handleLogout} title="Sair">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout} title="Sair">
               <LogOut size={15} />
               <span>Sair</span>
             </button>
@@ -577,13 +578,13 @@ export default function AdminPanel() {
             </span>
           </div>
           <div className="status-bar-right">
-            <button type="button" className="btn-ghost-sm" onClick={() => setShowSettingsModal(true)}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSettingsModal(true)}>
               <Clock3 size={14} />
               <span>{hasAnyDeadline ? 'Alterar Prazos' : 'Definir Prazos'}</span>
             </button>
             <button
               type="button"
-              className={`btn-sm ${siteSettings.submissionsOpen ? 'btn-danger-outline' : 'btn-secondary'}`}
+              className={`btn btn-sm ${siteSettings.submissionsOpen ? 'btn-danger' : 'btn-secondary'}`}
               onClick={() => setShowCloseModal(true)}
             >
               {siteSettings.submissionsOpen ? <Lock size={14} /> : <Unlock size={14} />}

@@ -65,7 +65,7 @@ export default function CloseSubmissionsModal({
               <textarea
                 id="closedMsgInput"
                 rows={3}
-                className="text-input"
+                className="input-control"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
               />
@@ -73,10 +73,10 @@ export default function CloseSubmissionsModal({
           )}
 
           <div className="modal-footer-actions">
-            <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancelar
             </button>
-            <button type="submit" className="btn-primary" disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
               {saving ? (
                 <>
                   <Loader2 size={15} className="spin" />

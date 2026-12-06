@@ -30,7 +30,7 @@ export default function AdminSettingsModal({
   const [locationDeadlines, setLocationDeadlines] = useState({});
   const [notificationEmail, setNotificationEmail] = useState('');
   const [closedMessage, setClosedMessage] = useState('');
-  const [logoDataUrl, setLogoDataUrl] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
 
@@ -46,9 +46,9 @@ export default function AdminSettingsModal({
       dlMap[loc] = isoToDatetimeLocal(raw);
     });
     setLocationDeadlines(dlMap);
-    setNotificationEmail(siteSettings.notificationEmail || '');
+    setNotificationEmail(siteSettings.notifyEmail || siteSettings.notificationEmail || '');
     setClosedMessage(siteSettings.closedMessage || '');
-    setLogoDataUrl(siteSettings.logoDataUrl || '');
+    setLogoUrl(siteSettings.logoUrl || siteSettings.logoDataUrl || '');
   }, [isOpen, siteSettings]);
 
   const parsedLocations = locationsText
@@ -61,7 +61,7 @@ export default function AdminSettingsModal({
     if (!file) return;
     try {
       const dataUrl = await compressLogoImageToDataUrl(file);
-      setLogoDataUrl(dataUrl);
+      setLogoUrl(dataUrl);
     } catch (err) {
       showToast(err?.message || 'Erro ao processar imagem da logo.');
     }
@@ -84,9 +84,9 @@ export default function AdminSettingsModal({
         locations: parsedLocations.length ? parsedLocations : siteSettings.locations,
         locationDeadlines: nextDeadlines,
         deadlineAt: '',
-        notificationEmail: notificationEmail.trim(),
+        notifyEmail: notificationEmail.trim(),
         closedMessage: closedMessage.trim(),
-        logoDataUrl,
+        logoUrl,
       });
       if (ok) onClose();
     } finally {
@@ -133,7 +133,7 @@ export default function AdminSettingsModal({
             <input
               id="cfgEventName"
               type="text"
-              className="text-input"
+              className="input-control"
               value={eventName}
               onChange={(e) => setEventName(e.target.value)}
               required
@@ -147,7 +147,7 @@ export default function AdminSettingsModal({
             <input
               id="cfgEventSub"
               type="text"
-              className="text-input"
+              className="input-control"
               value={eventSubtitle}
               onChange={(e) => setEventSubtitle(e.target.value)}
             />
@@ -155,18 +155,18 @@ export default function AdminSettingsModal({
 
           <div className="field-group">
             <label className="field-label">Logo do evento (opcional)</label>
-            <div className="logo-upload-row">
-              {logoDataUrl && <img src={logoDataUrl} alt="Logo" className="logo-preview-thumb" />}
-              <label className="btn-secondary btn-sm logo-pick-label">
+            <div className="logo-editor-row">
+              {logoUrl && <img src={logoUrl} alt="Logo" className="logo-editor-preview" />}
+              <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
                 <ImagePlus size={15} />
-                <span>{logoDataUrl ? 'Trocar logo' : 'Enviar logo'}</span>
+                <span>{logoUrl ? 'Trocar logo' : 'Enviar logo'}</span>
                 <input type="file" accept="image/*" hidden onChange={handlePickLogo} />
               </label>
-              {logoDataUrl && (
+              {logoUrl && (
                 <button
                   type="button"
-                  className="btn-ghost-sm danger"
-                  onClick={() => setLogoDataUrl('')}
+                  className="btn btn-danger btn-sm"
+                  onClick={() => setLogoUrl('')}
                 >
                   <Trash2 size={14} />
                   <span>Remover</span>
@@ -182,7 +182,7 @@ export default function AdminSettingsModal({
             <input
               id="cfgLocations"
               type="text"
-              className="text-input"
+              className="input-control"
               value={locationsText}
               onChange={(e) => setLocationsText(e.target.value)}
               placeholder="Ex.: Mansidão, Aroeiras"
@@ -191,14 +191,14 @@ export default function AdminSettingsModal({
 
           <div className="field-group">
             <span className="field-label">Prazo de fechamento automático por local</span>
-            <div className="deadlines-grid">
+            <div className="per-location-deadlines">
               {parsedLocations.map((loc) => (
-                <div key={loc} className="deadline-item-row">
-                  <label htmlFor={`dl-${loc}`}>{loc}</label>
+                <div key={loc} className="per-location-deadline-row">
+                  <label htmlFor={`dl-${loc}`} className="per-location-name">{loc}</label>
                   <input
                     id={`dl-${loc}`}
                     type="datetime-local"
-                    className="text-input"
+                    className="input-control"
                     value={locationDeadlines[loc] || ''}
                     onChange={(e) =>
                       setLocationDeadlines((prev) => ({ ...prev, [loc]: e.target.value }))
@@ -213,18 +213,18 @@ export default function AdminSettingsModal({
             <label htmlFor="cfgEmail" className="field-label">
               E-mail para notificação de novos envios
             </label>
-            <div className="email-test-row">
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
               <input
                 id="cfgEmail"
                 type="email"
-                className="text-input"
+                className="input-control"
                 placeholder="seuemail@gmail.com"
                 value={notificationEmail}
                 onChange={(e) => setNotificationEmail(e.target.value)}
               />
               <button
                 type="button"
-                className="btn-secondary btn-sm"
+                className="btn btn-secondary btn-sm"
                 onClick={handleTestEmail}
                 disabled={testingEmail || !notificationEmail.trim()}
               >
@@ -241,17 +241,17 @@ export default function AdminSettingsModal({
             <textarea
               id="cfgClosedMsg"
               rows={2}
-              className="text-input"
+              className="input-control"
               value={closedMessage}
               onChange={(e) => setClosedMessage(e.target.value)}
             />
           </div>
 
           <div className="modal-footer-actions">
-            <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancelar
             </button>
-            <button type="submit" className="btn-primary" disabled={saving}>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
               {saving ? (
                 <>
                   <Loader2 size={16} className="spin" />
