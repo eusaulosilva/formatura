@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  buildProtocolCode,
   buildWhatsAppLink,
   formatDateBR,
   normalizeDurationDisplay,
@@ -63,8 +64,13 @@ export default function SubmissionsTable({
               const isPlaying = playingId === item.id;
               const isLoadingAudio = audioLoadingId === item.id;
               const isDuplicate = duplicateIds.has(item.id);
-              const startDisp = normalizeStartTimeDisplay(item.startTime);
-              const durDisp = normalizeDurationDisplay(item.durationFormatted);
+              const studentName = item.student_name || item.studentName || '';
+              const songDisplay =
+                item.download_filename || item.original_filename || item.songTitle || 'Áudio enviado';
+              const protocol = item.protocol || buildProtocolCode(item.id);
+              const startDisp = normalizeStartTimeDisplay(item.start_time || item.startTime);
+              const durDisp = normalizeDurationDisplay(item.duration_formatted || item.durationFormatted);
+              const createdAt = item.created_at || item.submittedAt || item.createdAt;
 
               return (
                 <tr key={item.id} className={item.reviewed ? 'row-reviewed' : ''}>
@@ -88,9 +94,9 @@ export default function SubmissionsTable({
                   </td>
 
                   <td>
-                    <div className="table-student-name">{item.studentName}</div>
+                    <div className="table-student-name">{studentName}</div>
                     <div className="table-sub-meta">
-                      {item.protocol && <span className="protocol-mini">{item.protocol}</span>}
+                      {protocol && <span className="protocol-mini">{protocol}</span>}
                       {isDuplicate && (
                         <span
                           className="duplicate-mini-badge"
@@ -111,13 +117,12 @@ export default function SubmissionsTable({
                   </td>
 
                   <td>
-                    <div className="table-song-title">{item.songTitle}</div>
+                    <div className="table-song-title">{songDisplay}</div>
                     <div className="table-sub-meta">
-                      {item.songArtist && <span>{item.songArtist}</span>}
-                      {durDisp && <span>• {durDisp}</span>}
-                      <span className={`start-badge ${startDisp !== '00:00' ? 'custom' : ''}`}>
+                      {durDisp && <span>{durDisp} •</span>}
+                      <span className={`start-badge ${startDisp && startDisp !== '00:00' ? 'custom' : ''}`}>
                         <Clock3 size={11} />
-                        {startDisp === '00:00' ? 'Do início' : `Aos ${startDisp}`}
+                        {!startDisp || startDisp === '00:00' ? 'Do início' : `Aos ${startDisp}`}
                       </span>
                     </div>
                   </td>
@@ -126,7 +131,7 @@ export default function SubmissionsTable({
                     <a
                       href={buildWhatsAppLink(
                         item.phone,
-                        `Olá ${item.studentName?.split(' ')[0] || ''}! Sobre sua música de formatura (${item.songTitle}): `
+                        `Olá ${studentName.split(' ')[0] || ''}! Sobre sua música de formatura: `
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -138,7 +143,7 @@ export default function SubmissionsTable({
                     </a>
                   </td>
 
-                  <td className="table-date-cell">{formatDateBR(item.submittedAt || item.createdAt)}</td>
+                  <td className="table-date-cell">{formatDateBR(createdAt)}</td>
 
                   <td className="col-actions">
                     <div className="table-actions">

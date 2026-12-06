@@ -194,14 +194,18 @@ export default function AdminPanel() {
   const duplicateIds = useMemo(() => {
     const counts = new Map();
     submissions.forEach((s) => {
-      const norm = normalizeSongTitleForComparison(s.songTitle);
+      const norm = normalizeSongTitleForComparison(
+        s.original_filename || s.download_filename || s.songTitle
+      );
       if (!norm) return;
       const key = `${s.location || ''}::${norm}`;
       counts.set(key, (counts.get(key) || 0) + 1);
     });
     const dupes = new Set();
     submissions.forEach((s) => {
-      const norm = normalizeSongTitleForComparison(s.songTitle);
+      const norm = normalizeSongTitleForComparison(
+        s.original_filename || s.download_filename || s.songTitle
+      );
       if (!norm) return;
       const key = `${s.location || ''}::${norm}`;
       if ((counts.get(key) || 0) > 1) dupes.add(s.id);
@@ -228,23 +232,40 @@ export default function AdminPanel() {
       if (reviewFilter === 'pending' && s.reviewed) return false;
       if (reviewFilter === 'reviewed' && !s.reviewed) return false;
       if (!q) return true;
-      return [s.studentName, s.songTitle, s.songArtist, s.phone, s.protocol, s.location]
+      return [
+        s.student_name || s.studentName,
+        s.download_filename || s.original_filename || s.songTitle,
+        s.songArtist,
+        s.phone,
+        s.protocol,
+        s.location,
+      ]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
 
     if (sortBy === 'name') {
-      return [...list].sort((a, b) => (a.studentName || '').localeCompare(b.studentName || '', 'pt-BR'));
+      return [...list].sort((a, b) =>
+        (a.student_name || a.studentName || '').localeCompare(
+          b.student_name || b.studentName || '',
+          'pt-BR'
+        )
+      );
     }
     if (sortBy === 'ceremony') {
       return [...list].sort((a, b) => {
         const locCmp = (a.location || '').localeCompare(b.location || '', 'pt-BR');
         if (locCmp !== 0) return locCmp;
-        return (a.studentName || '').localeCompare(b.studentName || '', 'pt-BR');
+        return (a.student_name || a.studentName || '').localeCompare(
+          b.student_name || b.studentName || '',
+          'pt-BR'
+        );
       });
     }
     return [...list].sort(
-      (a, b) => new Date(b.submittedAt || b.createdAt || 0) - new Date(a.submittedAt || a.createdAt || 0)
+      (a, b) =>
+        new Date(b.created_at || b.submittedAt || b.createdAt || 0) -
+        new Date(a.created_at || a.submittedAt || a.createdAt || 0)
     );
   }, [submissions, searchQuery, locationFilter, reviewFilter, sortBy]);
 
@@ -267,7 +288,7 @@ export default function AdminPanel() {
         audioRef.current.onended = () => setPlayingId(null);
       }
       audioRef.current.src = url;
-      const startParsed = parseStartTimeInput(item.startTime || '00:00');
+      const startParsed = parseStartTimeInput(item.start_time || item.startTime || '00:00');
       audioRef.current.onloadedmetadata = () => {
         if (startParsed.ok && startParsed.seconds > 0 && startParsed.seconds < audioRef.current.duration) {
           audioRef.current.currentTime = startParsed.seconds;
@@ -297,7 +318,8 @@ export default function AdminPanel() {
   };
 
   const handleDelete = async (item) => {
-    if (!window.confirm(`Excluir a música de ${item.studentName} (${item.songTitle})?`)) return;
+    const name = item.student_name || item.studentName || 'este formando';
+    if (!window.confirm(`Excluir a música de ${name}?`)) return;
     setDeletingId(item.id);
     try {
       await deleteSubmission(item);
@@ -330,9 +352,10 @@ export default function AdminPanel() {
 
   const handleDownloadSingle = async (item) => {
     try {
-      showToast(`Baixando ${item.studentName}...`);
+      const name = item.student_name || item.studentName || 'arquivo';
+      showToast(`Baixando ${name}...`);
       const { blob, fileName } = await downloadSubmissionBlob(item);
-      triggerFileDownload(blob, fileName || item.fileName || `${item.studentName}.mp3`);
+      triggerFileDownload(blob, fileName || item.download_filename || item.fileName || `${name}.mp3`);
     } catch (err) {
       showToast(err?.message || 'Erro ao baixar arquivo.');
     }
@@ -349,10 +372,14 @@ export default function AdminPanel() {
         setZipProgress(`${i + 1}/${filteredSubmissions.length}`);
         const { blob, fileName } = await downloadSubmissionBlob(item);
         let finalBlob = blob;
-        let finalName = fileName || item.fileName || `${item.studentName}.mp3`;
+        let finalName =
+          fileName ||
+          item.download_filename ||
+          item.fileName ||
+          `${item.student_name || item.studentName || 'musica'}.mp3`;
 
         if (autoTrimInZip) {
-          const parsed = parseStartTimeInput(item.startTime || '00:00');
+          const parsed = parseStartTimeInput(item.start_time || item.startTime || '00:00');
           if (parsed.ok && parsed.seconds > 0) {
             try {
               const audioBuffer = await decodeAudioBlob(blob);
@@ -399,11 +426,11 @@ export default function AdminPanel() {
         (s, idx) => `
       <tr>
         <td>${idx + 1}</td>
-        <td><strong>${escapeHtml(s.studentName)}</strong></td>
-        <td>${escapeHtml(s.location)}</td>
-        <td>${escapeHtml(s.songTitle)}${s.songArtist ? ` — ${escapeHtml(s.songArtist)}` : ''}</td>
-        <td>${escapeHtml(normalizeStartTimeDisplay(s.startTime))}</td>
-        <td>${escapeHtml(normalizeDurationDisplay(s.durationFormatted) || '-')}</td>
+        <td><strong>${escapeHtml(s.student_name || s.studentName || '')}</strong></td>
+        <td>${escapeHtml(s.location || '')}</td>
+        <td>${escapeHtml(s.download_filename || s.original_filename || s.songTitle || '')}</td>
+        <td>${escapeHtml(normalizeStartTimeDisplay(s.start_time || s.startTime))}</td>
+        <td>${escapeHtml(normalizeDurationDisplay(s.duration_formatted || s.durationFormatted) || '-')}</td>
         <td>${s.reviewed ? 'Conferido' : 'Pendente'}</td>
       </tr>`
       )

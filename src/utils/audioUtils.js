@@ -597,7 +597,10 @@ export function parseAndCleanExpectedList(rawText) {
  * 3) Primeiro + último nome igual (nomes do meio omitidos), SOMENTE quando único
  */
 export function matchExpectedAndSubmissions(expectedList, locSubmissions) {
-  const expEntries = expectedList.map((name, idx) => {
+  const safeExpected = Array.isArray(expectedList) ? expectedList : [];
+  const safeSubs = Array.isArray(locSubmissions) ? locSubmissions : [];
+
+  const expEntries = safeExpected.map((name, idx) => {
     const norm = normalizeNameForComparison(name);
     const tokens = norm ? norm.split(' ').filter((t) => t.length >= 2) : [];
     const firstLastKey =
@@ -605,8 +608,8 @@ export function matchExpectedAndSubmissions(expectedList, locSubmissions) {
     return { idx, name, norm, tokens, firstLastKey };
   });
 
-  const subEntries = locSubmissions.map((sub, idx) => {
-    const norm = normalizeNameForComparison(sub.student_name);
+  const subEntries = safeSubs.map((sub, idx) => {
+    const norm = normalizeNameForComparison(sub.student_name || sub.studentName);
     const tokens = norm ? norm.split(' ').filter((t) => t.length >= 2) : [];
     const firstLastKey =
       tokens.length >= 2 ? `${tokens[0]}|${tokens[tokens.length - 1]}` : '';
@@ -680,7 +683,11 @@ export function matchExpectedAndSubmissions(expectedList, locSubmissions) {
   }
 
   const matchedSubNorms = new Set(
-    sent.map((item) => normalizeNameForComparison(item.submission.student_name)).filter(Boolean)
+    sent
+      .map((item) =>
+        normalizeNameForComparison(item.submission.student_name || item.submission.studentName)
+      )
+      .filter(Boolean)
   );
 
   const unlisted = subEntries

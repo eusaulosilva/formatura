@@ -7,6 +7,7 @@ import {
   GraduationCap,
   Info,
   Loader2,
+  Scissors,
   Search,
   Send,
   ShieldCheck,
@@ -515,9 +516,21 @@ export default function StudentForm() {
         ) : (
           <form className="card" onSubmit={handleSubmit} noValidate>
             <div className="instructions-box">
-              <div className="instructions-title">
-                <Info size={15} />
-                <span>Instruções para entrega da música</span>
+              <div className="instructions-header">
+                <div className="instructions-title">
+                  <Info size={15} />
+                  <span>Instruções rápidas</span>
+                </div>
+                <a
+                  href="https://mp3cut.net/pt/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mp3cut-pill"
+                >
+                  <Scissors size={12} />
+                  <span>Cortar no MP3Cut</span>
+                  <ExternalLink size={11} />
+                </a>
               </div>
               <ul className="instructions-list">
                 <li>
@@ -527,13 +540,6 @@ export default function StudentForm() {
                 <li>
                   <strong>Trecho da música:</strong> você pode enviar a música já cortada <em>ou</em> enviar inteira e
                   escolher o minuto inicial abaixo.
-                </li>
-                <li>
-                  <strong>Quer cortar antes?</strong> Use o editor gratuito{' '}
-                  <a href="https://mp3cut.net/pt/" target="_blank" rel="noopener noreferrer">
-                    MP3Cut <ExternalLink size={11} />
-                  </a>{' '}
-                  para recortar apenas o trecho desejado.
                 </li>
                 <li>
                   <strong>Combine com a turma:</strong> converse no grupo para evitar músicas repetidas entre os

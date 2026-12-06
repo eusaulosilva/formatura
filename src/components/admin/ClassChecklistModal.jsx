@@ -65,14 +65,14 @@ export default function ClassChecklistModal({
     const pasted = e.clipboardData?.getData('text');
     if (!pasted) return;
     e.preventDefault();
-    const cleaned = parseAndCleanExpectedList(pasted);
-    const existing = draftText.trim() ? parseAndCleanExpectedList(draftText) : [];
-    const merged = parseAndCleanExpectedList([...existing, ...cleaned].join('\n'));
+    const cleaned = parseAndCleanExpectedList(pasted).names;
+    const existing = draftText.trim() ? parseAndCleanExpectedList(draftText).names : [];
+    const merged = parseAndCleanExpectedList([...existing, ...cleaned].join('\n')).names;
     setDraftText(merged.join('\n'));
     setHasUnsavedChanges(true);
   };
 
-  const cleanedDraftList = useMemo(() => parseAndCleanExpectedList(draftText), [draftText]);
+  const cleanedDraftList = useMemo(() => parseAndCleanExpectedList(draftText).names, [draftText]);
 
   const locSubmissions = useMemo(
     () => submissions.filter((s) => s.location === selectedLoc),
@@ -90,32 +90,36 @@ export default function ClassChecklistModal({
   };
 
   const filteredMissing = useMemo(
-    () => matchResult.missing.filter((name) => filterBySearch(name)),
+    () => (matchResult.missing || []).filter((name) => filterBySearch(name)),
     [matchResult.missing, searchTerm]
   );
 
   const filteredDelivered = useMemo(
     () =>
-      matchResult.delivered.filter(
-        (d) => filterBySearch(d.expectedName) || filterBySearch(d.submission?.songTitle || '')
+      (matchResult.sent || []).filter(
+        (d) =>
+          filterBySearch(d.expectedName) ||
+          filterBySearch(d.submission?.download_filename || d.submission?.songTitle || '')
       ),
-    [matchResult.delivered, searchTerm]
+    [matchResult.sent, searchTerm]
   );
 
   const filteredUnmatched = useMemo(
     () =>
-      matchResult.unmatchedSubmissions.filter(
-        (s) => filterBySearch(s.studentName || '') || filterBySearch(s.songTitle || '')
+      (matchResult.unlisted || []).filter(
+        (s) =>
+          filterBySearch(s.student_name || s.studentName || '') ||
+          filterBySearch(s.download_filename || s.songTitle || '')
       ),
-    [matchResult.unmatchedSubmissions, searchTerm]
+    [matchResult.unlisted, searchTerm]
   );
 
   const totalExpected = cleanedDraftList.length;
-  const totalDelivered = matchResult.delivered.length;
+  const totalDelivered = (matchResult.sent || []).length;
   const pct = totalExpected > 0 ? Math.round((totalDelivered / totalExpected) * 100) : 0;
 
   const handleSave = async () => {
-    const cleaned = parseAndCleanExpectedList(draftText);
+    const cleaned = parseAndCleanExpectedList(draftText).names;
     setDraftText(cleaned.join('\n'));
     const nextMap = {
       ...(expectedStudentsMap || {}),
@@ -321,7 +325,7 @@ export default function ClassChecklistModal({
                           <Check size={13} />
                           {expectedName}
                         </span>
-                        <span className="delivered-song">{submission.songTitle}</span>
+                        <span className="delivered-song">{submission.download_filename || submission.songTitle}</span>
                       </li>
                     ))}
                   </ul>
@@ -342,8 +346,8 @@ export default function ClassChecklistModal({
                   <ul>
                     {filteredUnmatched.map((s) => (
                       <li key={s.id} className="delivered-item">
-                        <span className="delivered-name">{s.studentName}</span>
-                        <span className="delivered-song">{s.songTitle}</span>
+                        <span className="delivered-name">{s.student_name || s.studentName}</span>
+                        <span className="delivered-song">{s.download_filename || s.songTitle}</span>
                       </li>
                     ))}
                   </ul>

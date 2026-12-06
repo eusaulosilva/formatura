@@ -14,7 +14,15 @@ export default function EditSubmissionModal({
 
   useEffect(() => {
     if (!submission) return;
-    setNewBaseName(stripFileExtension(submission.fileName || `${submission.studentName} - ${submission.songTitle}`));
+    setNewBaseName(
+      stripFileExtension(
+        submission.download_filename ||
+          submission.fileName ||
+          submission.student_name ||
+          submission.studentName ||
+          ''
+      )
+    );
     setNewLocation(submission.location || locations[0] || '');
   }, [submission, locations]);
 
@@ -37,7 +45,7 @@ export default function EditSubmissionModal({
             <Edit3 size={18} className="modal-title-icon" />
             <div>
               <h2 id="editSubTitle">Editar Envio</h2>
-              <p className="modal-subtitle">{submission.studentName}</p>
+              <p className="modal-subtitle">{submission.student_name || submission.studentName}</p>
             </div>
           </div>
           <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Fechar">
