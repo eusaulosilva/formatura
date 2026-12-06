@@ -74,6 +74,7 @@ export default function AdminToolbar({
           <option value="all">Todos os status</option>
           <option value="pending">Pendentes de conferência</option>
           <option value="reviewed">Já conferidos</option>
+          <option value="duplicates">Apenas músicas repetidas</option>
         </select>
 
         <select

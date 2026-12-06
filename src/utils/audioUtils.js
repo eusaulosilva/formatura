@@ -776,3 +776,172 @@ export function generateSubmissionsCsv(submissions) {
 
   return '\uFEFF' + [header.join(';'), ...rows.map((r) => r.join(';'))].join('\r\n');
 }
+
+/**
+ * Detecta se o nome do arquivo é genérico (ex.: audio1.mp3, WhatsApp Audio..., entrada.mp3)
+ * para priorizar metadados embutidos (ID3 / MP4) na detecção de músicas repetidas.
+ */
+export function isGenericAudioFilename(filename) {
+  const base = stripFileExtension(String(filename || ''))
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!base || base.length < 5) return true;
+  if (/^\d[\d\s_-]*$/.test(base)) return true;
+  if (
+    /^(audio|aud|ptt|whatsapp|wa|voice|gravacao|musica|music|entrada|formatura|track|song|download|video|clip|snap|yt|mp3cut|cut|corte|novo|teste)\b/.test(
+      base
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function decodeId3Text(bytes, encodingByte) {
+  if (!bytes || !bytes.length) return '';
+  try {
+    if (encodingByte === 1 || encodingByte === 2) {
+      // UTF-16 (with BOM or BE)
+      let start = 0;
+      let enc = encodingByte === 2 ? 'utf-16be' : 'utf-16le';
+      if (bytes.length >= 2) {
+        if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+          enc = 'utf-16le';
+          start = 2;
+        } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+          enc = 'utf-16be';
+          start = 2;
+        }
+      }
+      return new TextDecoder(enc).decode(bytes.subarray(start)).replace(/\0/g, '').trim();
+    }
+    if (encodingByte === 3) {
+      return new TextDecoder('utf-8').decode(bytes).replace(/\0/g, '').trim();
+    }
+    return new TextDecoder('iso-8859-1').decode(bytes).replace(/\0/g, '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function readSyncsafeInt(view, offset) {
+  return (
+    ((view.getUint8(offset) & 0x7f) << 21) |
+    ((view.getUint8(offset + 1) & 0x7f) << 14) |
+    ((view.getUint8(offset + 2) & 0x7f) << 7) |
+    (view.getUint8(offset + 3) & 0x7f)
+  );
+}
+
+/**
+ * Extrai título/artista das tags embutidas (ID3v2, ID3v1 ou átomos M4A/MP4) sem bibliotecas externas.
+ * Retorna string limpa (ex.: "Coldplay - Viva La Vida") ou "" se não houver metadados.
+ */
+export async function extractEmbeddedAudioTitle(file) {
+  if (!file || typeof file.slice !== 'function') return '';
+  try {
+    const headSize = Math.min(file.size, 131072);
+    const headBuf = await file.slice(0, headSize).arrayBuffer();
+    const bytes = new Uint8Array(headBuf);
+    const view = new DataView(headBuf);
+
+    let title = '';
+    let artist = '';
+
+    // 1) ID3v2 (MP3 / AIFF)
+    if (bytes.length >= 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+      const version = bytes[3];
+      const tagSize = readSyncsafeInt(view, 6);
+      const limit = Math.min(bytes.length, 10 + tagSize);
+      let pos = 10;
+
+      // Pula cabeçalho estendido se flag 0x40 estiver ativa
+      if ((bytes[5] & 0x40) !== 0 && pos + 4 <= limit) {
+        const extSize = version === 4 ? readSyncsafeInt(view, pos) : view.getUint32(pos);
+        pos += version === 4 ? extSize : 4 + extSize;
+      }
+
+      if (version === 3 || version === 4) {
+        while (pos + 10 <= limit) {
+          const frameId = String.fromCharCode(
+            bytes[pos],
+            bytes[pos + 1],
+            bytes[pos + 2],
+            bytes[pos + 3]
+          );
+          if (!/^[A-Z0-9]{4}$/.test(frameId)) break;
+          const frameSize = version === 4 ? readSyncsafeInt(view, pos + 4) : view.getUint32(pos + 4);
+          if (frameSize <= 1 || pos + 10 + frameSize > limit) break;
+          if (frameId === 'TIT2' || frameId === 'TPE1') {
+            const encoding = bytes[pos + 10];
+            const text = decodeId3Text(bytes.subarray(pos + 11, pos + 10 + frameSize), encoding);
+            if (frameId === 'TIT2' && text) title = text;
+            if (frameId === 'TPE1' && text) artist = text;
+          }
+          if (title && artist) break;
+          pos += 10 + frameSize;
+        }
+      }
+    }
+
+    // 2) Átomos M4A/MP4 (©nam / ©ART)
+    if (!title && bytes.length >= 32) {
+      const findAtomText = (markerBytes) => {
+        for (let i = 0; i < bytes.length - 20; i++) {
+          if (
+            bytes[i] === markerBytes[0] &&
+            bytes[i + 1] === markerBytes[1] &&
+            bytes[i + 2] === markerBytes[2] &&
+            bytes[i + 3] === markerBytes[3]
+          ) {
+            // Procura subátomo 'data' logo após
+            for (let j = i + 4; j < Math.min(bytes.length - 12, i + 32); j++) {
+              if (
+                bytes[j] === 0x64 &&
+                bytes[j + 1] === 0x61 &&
+                bytes[j + 2] === 0x74 &&
+                bytes[j + 3] === 0x61
+              ) {
+                const dataSize = view.getUint32(j - 4);
+                const strStart = j + 12;
+                const strEnd = Math.min(bytes.length, j - 4 + dataSize);
+                if (strEnd > strStart) {
+                  return new TextDecoder('utf-8')
+                    .decode(bytes.subarray(strStart, strEnd))
+                    .replace(/\0/g, '')
+                    .trim();
+                }
+              }
+            }
+          }
+        }
+        return '';
+      };
+      title = findAtomText([0xa9, 0x6e, 0x61, 0x6d]); // ©nam
+      artist = findAtomText([0xa9, 0x41, 0x52, 0x54]); // ©ART
+    }
+
+    // 3) Fallback ID3v1 (últimos 128 bytes do arquivo)
+    if (!title && file.size >= 128) {
+      const tailBuf = await file.slice(file.size - 128).arrayBuffer();
+      const tail = new Uint8Array(tailBuf);
+      if (tail[0] === 0x54 && tail[1] === 0x41 && tail[2] === 0x47) {
+        title = new TextDecoder('iso-8859-1').decode(tail.subarray(3, 33)).replace(/\0/g, '').trim();
+        artist = new TextDecoder('iso-8859-1').decode(tail.subarray(33, 63)).replace(/\0/g, '').trim();
+      }
+    }
+
+    const cleanTitle = title.replace(/\s+/g, ' ').trim();
+    const cleanArtist = artist.replace(/\s+/g, ' ').trim();
+    if (!cleanTitle) return '';
+    if (cleanArtist && !cleanTitle.toLowerCase().includes(cleanArtist.toLowerCase())) {
+      return `${cleanArtist} - ${cleanTitle}`.slice(0, 120);
+    }
+    return cleanTitle.slice(0, 120);
+  } catch {
+    return '';
+  }
+}

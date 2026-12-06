@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   Clock3,
   Disc3,
-  GraduationCap,
+  ExternalLink,
+  FileSpreadsheet,
+  FolderOpen,
   Loader2,
   Lock,
   LogOut,
@@ -80,6 +82,8 @@ export default function AdminPanel() {
 
   const [submissions, setSubmissions] = useState([]);
   const [siteSettings, setSiteSettings] = useState(() => getCachedFormStatus() || {});
+  const [driveFolderUrl, setDriveFolderUrl] = useState('');
+  const [sheetUrl, setSheetUrl] = useState('');
   const [loadingList, setLoadingList] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
@@ -138,6 +142,8 @@ export default function AdminPanel() {
           setAuthenticated(true);
           setSubmissions(res.submissions || []);
           if (res.settings) setSiteSettings(res.settings);
+          if (res.driveFolderUrl) setDriveFolderUrl(res.driveFolderUrl);
+          if (res.sheetUrl) setSheetUrl(res.sheetUrl);
         }
       })
       .finally(() => {
@@ -161,6 +167,8 @@ export default function AdminPanel() {
       setPassword('');
       setSubmissions(res?.submissions || []);
       if (res?.settings) setSiteSettings(res.settings);
+      if (res?.driveFolderUrl) setDriveFolderUrl(res.driveFolderUrl);
+      if (res?.sheetUrl) setSheetUrl(res.sheetUrl);
     } catch (err) {
       setLoginError(err?.message || 'Senha incorreta.');
     } finally {
@@ -180,6 +188,8 @@ export default function AdminPanel() {
       const res = await listSubmissions();
       setSubmissions(res?.submissions || []);
       if (res?.settings) setSiteSettings(res.settings);
+      if (res?.driveFolderUrl) setDriveFolderUrl(res.driveFolderUrl);
+      if (res?.sheetUrl) setSheetUrl(res.sheetUrl);
       showToast('Lista atualizada.');
     } catch (err) {
       showToast(err?.message || 'Erro ao atualizar lista.');
@@ -261,6 +271,7 @@ export default function AdminPanel() {
       if (locationFilter !== 'all' && s.location !== locationFilter) return false;
       if (reviewFilter === 'pending' && s.reviewed) return false;
       if (reviewFilter === 'reviewed' && !s.reviewed) return false;
+      if (reviewFilter === 'duplicates' && !duplicateIds.has(s.id)) return false;
       if (!q) return true;
       return [
         s.student_name || s.studentName,
@@ -372,24 +383,33 @@ export default function AdminPanel() {
     }
   };
 
-  const handleDeleteAll = async () => {
+  const handleDeleteAll = async (targetLocation = '') => {
     setClearingAll(true);
     try {
-      const res = await deleteAllSubmissions();
-      if (audioRef.current) audioRef.current.pause();
-      if (playingObjectUrlRef.current) {
-        URL.revokeObjectURL(playingObjectUrlRef.current);
-        playingObjectUrlRef.current = '';
+      const res = await deleteAllSubmissions(targetLocation);
+      if (!targetLocation || (playingSubmission && playingSubmission.location === targetLocation)) {
+        if (audioRef.current) audioRef.current.pause();
+        if (playingObjectUrlRef.current) {
+          URL.revokeObjectURL(playingObjectUrlRef.current);
+          playingObjectUrlRef.current = '';
+        }
+        setPlayingId(null);
+        setPlayingSubmission(null);
+        setAudioUrl('');
       }
-      setPlayingId(null);
-      setPlayingSubmission(null);
-      setAudioUrl('');
-      setSubmissions([]);
+      if (!targetLocation) {
+        setSubmissions([]);
+      } else {
+        setSubmissions((prev) =>
+          prev.filter((s) => String(s.location || '').toLowerCase() !== targetLocation.toLowerCase())
+        );
+      }
       setShowClearAllModal(false);
+      const scopeDesc = targetLocation ? ` de ${targetLocation}` : '';
       showToast(
         res?.deletedCount
-          ? `${res.deletedCount} arquivos movidos para a Lixeira do Drive e lista limpa.`
-          : 'Todos os arquivos foram limpos.'
+          ? `${res.deletedCount} arquivos${scopeDesc} movidos para a Lixeira do Drive.`
+          : `Arquivos${scopeDesc} limpos com sucesso.`
       );
     } catch (err) {
       showToast(err?.message || 'Erro ao limpar arquivos.');
@@ -621,6 +641,32 @@ export default function AdminPanel() {
               <ArrowLeft size={15} />
               <span>Formulário</span>
             </a>
+            {driveFolderUrl && (
+              <a
+                href={driveFolderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+                title="Abrir pasta de músicas no Google Drive"
+              >
+                <FolderOpen size={15} />
+                <span>Drive</span>
+                <ExternalLink size={12} />
+              </a>
+            )}
+            {sheetUrl && (
+              <a
+                href={sheetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+                title="Abrir planilha no Google Sheets"
+              >
+                <FileSpreadsheet size={15} />
+                <span>Planilha</span>
+                <ExternalLink size={12} />
+              </a>
+            )}
             <button
               type="button"
               className="btn-dj-launch btn-sm"
@@ -721,13 +767,18 @@ export default function AdminPanel() {
             </div>
           </button>
 
-          <div className="stat-card">
+          <button
+            type="button"
+            className={`stat-card stat-card-btn ${reviewFilter === 'duplicates' ? 'active' : ''}`}
+            onClick={() => setReviewFilter(reviewFilter === 'duplicates' ? 'all' : 'duplicates')}
+            title="Clique para filtrar apenas as músicas repetidas"
+          >
             <div className="stat-label">
               <AlertTriangle size={13} />
               <span>Músicas repetidas</span>
             </div>
             <div className={`stat-value ${stats.duplicates > 0 ? 'warn' : ''}`}>{stats.duplicates}</div>
-          </div>
+          </button>
 
           <div className="stat-card">
             <div className="stat-label">Espaço Total</div>
@@ -917,6 +968,9 @@ export default function AdminPanel() {
       <ClearAllModal
         isOpen={showClearAllModal}
         totalCount={submissions.length}
+        locations={availableLocations}
+        locationCounts={locationCounts}
+        initialLocation={locationFilter === 'all' ? '' : locationFilter}
         onClose={() => setShowClearAllModal(false)}
         onConfirm={handleDeleteAll}
         deleting={clearingAll}

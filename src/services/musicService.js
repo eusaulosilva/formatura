@@ -1153,28 +1153,46 @@ export async function deleteSubmission(submission) {
   });
 }
 
-export async function deleteAllSubmissions() {
-  audioBlobCache.clear();
-  audioBlobCacheBytes = 0;
-  await clearAllOfflineAudioBlobs();
-  saveOfflineSubmissionsSnapshot({
-    submissions: [],
-    driveFolderUrl: '',
-    sheetUrl: '',
-    settings: getCachedFormStatus()
-  });
+export async function deleteAllSubmissions(location = '') {
+  const targetLoc = sanitizeFolderName(location || '');
+
+  if (!targetLoc) {
+    audioBlobCache.clear();
+    audioBlobCacheBytes = 0;
+    await clearAllOfflineAudioBlobs();
+    saveOfflineSubmissionsSnapshot({
+      submissions: [],
+      driveFolderUrl: '',
+      sheetUrl: '',
+      settings: getCachedFormStatus()
+    });
+  }
 
   if (getServiceMode() === 'demo') {
-    await demoClearAllRecords();
-    return { deletedCount: 0 };
+    const all = await demoGetAllRecords();
+    if (!targetLoc) {
+      await demoClearAllRecords();
+      return { deletedCount: all.length, location: '' };
+    }
+    const matching = all.filter(
+      (r) => String(r.location || '').toLowerCase() === targetLoc.toLowerCase()
+    );
+    for (const item of matching) {
+      await demoDeleteRecord(item.id);
+      const key = item.file_id || item.id;
+      invalidateCachedAudioBlob(key);
+      await deleteOfflineAudioBlob(key);
+    }
+    return { deletedCount: matching.length, location: targetLoc };
   }
 
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
   const data = await callAppsScript({
     action: 'delete_all',
-    token
+    token,
+    location: targetLoc
   });
-  return { deletedCount: Number(data.deletedCount) || 0 };
+  return { deletedCount: Number(data.deletedCount) || 0, location: targetLoc };
 }
 
 export async function saveTrimmedAudioToDrive(submission, wavBlob, durationFormatted, onProgress) {

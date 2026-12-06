@@ -27,10 +27,13 @@ import {
 import { compressAudioFileForFastUpload } from '../utils/mp3Compressor.js';
 import {
   detectInAppBrowser,
+  extractEmbeddedAudioTitle,
   formatCountdownBR,
   formatDateBR,
   formatPhoneBR,
+  getFileExtension,
   inspectAudioPlayability,
+  isGenericAudioFilename,
   isValidPhoneBR,
   normalizeDurationDisplay,
   parseStartTimeInput,
@@ -59,6 +62,7 @@ export default function StudentForm() {
   const [selectedFile, setSelectedFile] = useState(null);
   const [effectiveUploadFile, setEffectiveUploadFile] = useState(null);
   const [audioMeta, setAudioMeta] = useState(null);
+  const [embeddedSongTitle, setEmbeddedSongTitle] = useState('');
   const [validatingAudio, setValidatingAudio] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewCurrentSec, setPreviewCurrentSec] = useState(0);
@@ -222,6 +226,7 @@ export default function StudentForm() {
     setSelectedFile(null);
     setEffectiveUploadFile(null);
     setAudioMeta(null);
+    setEmbeddedSongTitle('');
     setValidatingAudio(false);
     setPreviewUrl('');
     setPreviewCurrentSec(0);
@@ -254,9 +259,13 @@ export default function StudentForm() {
     setPreuploadRatio(0);
     setOptState({ status: 'idle', note: '', pct: 0 });
 
-    const meta = await inspectAudioPlayability(file);
+    const [meta, embedded] = await Promise.all([
+      inspectAudioPlayability(file),
+      extractEmbeddedAudioTitle(file),
+    ]);
     if (seq !== pickSeqRef.current) return;
     setAudioMeta(meta);
+    setEmbeddedSongTitle(embedded || '');
     setValidatingAudio(false);
 
     if (!meta?.valid) {
@@ -362,6 +371,12 @@ export default function StudentForm() {
 
     try {
       const fileToSend = effectiveUploadFile || selectedFile;
+      const ext = getFileExtension(selectedFile.name) || '.mp3';
+      const resolvedDisplayFilename =
+        embeddedSongTitle && isGenericAudioFilename(selectedFile.name)
+          ? `${embeddedSongTitle}${ext}`
+          : selectedFile.name;
+
       const record = await submitStudentSong({
         location,
         studentName: studentName.trim(),
@@ -370,7 +385,7 @@ export default function StudentForm() {
         durationSeconds: audioMeta?.durationSeconds || 0,
         durationFormatted: audioMeta?.durationFormatted || '',
         file: fileToSend,
-        originalDisplayFilename: selectedFile.name,
+        originalDisplayFilename: resolvedDisplayFilename,
         preuploadHandle: preuploadRef.current || null,
         confirmClassDuplicate,
         onProgress: (percent, phase) => {
