@@ -7,7 +7,6 @@ import {
   GraduationCap,
   Info,
   Loader2,
-  Music,
   Search,
   Send,
   ShieldCheck,
@@ -53,8 +52,6 @@ export default function StudentForm() {
   const [location, setLocation] = useState('');
   const [studentName, setStudentName] = useState('');
   const [phone, setPhone] = useState('');
-  const [songTitle, setSongTitle] = useState('');
-  const [songArtist, setSongArtist] = useState('');
   const [startMode, setStartMode] = useState('beginning');
   const [startTimeInput, setStartTimeInput] = useState('');
 
@@ -165,7 +162,7 @@ export default function StudentForm() {
   // Indicador de progresso em 4 etapas
   const stepStatus = useMemo(() => {
     const s1 = Boolean(location && selectedLocationOpen);
-    const s2 = studentName.trim().length >= 3 && isValidPhoneBR(phone) && songTitle.trim().length >= 2;
+    const s2 = studentName.trim().length >= 3 && isValidPhoneBR(phone);
     const s3 = Boolean(selectedFile) && !validatingAudio;
     const s4 =
       s3 &&
@@ -184,7 +181,6 @@ export default function StudentForm() {
     selectedLocationOpen,
     studentName,
     phone,
-    songTitle,
     selectedFile,
     validatingAudio,
     startMode,
@@ -327,10 +323,6 @@ export default function StudentForm() {
       setErrorMessage('Informe um WhatsApp válido com DDD (10 ou 11 dígitos).');
       return;
     }
-    if (songTitle.trim().length < 2) {
-      setErrorMessage('Informe o nome da música.');
-      return;
-    }
     if (!selectedFile) {
       setErrorMessage('Selecione o arquivo de áudio da sua música.');
       return;
@@ -368,13 +360,12 @@ export default function StudentForm() {
         location,
         studentName: studentName.trim(),
         phone: formatPhoneBR(phone),
-        songTitle: songTitle.trim(),
-        songArtist: songArtist.trim(),
         startTime: startMode === 'beginning' ? '00:00' : parsedStartPreview.formatted,
+        durationSeconds: audioMeta?.durationSec || 0,
         durationFormatted: audioMeta?.durationFormatted || '',
         file: fileToSend,
-        originalFileName: selectedFile.name,
-        preuploadPromise: preuploadRef.current?.promise || null,
+        originalDisplayFilename: selectedFile.name,
+        preuploadHandle: preuploadRef.current || null,
         onProgress: ({ phase, percent }) => {
           if (phase) setSubmitPhase(phase);
           if (typeof percent === 'number') setSubmitPercent(percent);
@@ -396,8 +387,6 @@ export default function StudentForm() {
     setSubmittedRecord(null);
     setStudentName('');
     setPhone('');
-    setSongTitle('');
-    setSongArtist('');
     setStartMode('beginning');
     setStartTimeInput('');
     setErrorMessage('');
@@ -603,39 +592,6 @@ export default function StudentForm() {
                 value={phone}
                 onChange={(e) => setPhone(formatPhoneBR(e.target.value))}
                 autoComplete="tel"
-                disabled={isSubmitting}
-                required
-              />
-            </div>
-
-            <div className="field-group">
-              <label htmlFor="songArtist" className="field-label">
-                <span>Artista / Cantor(a)</span>
-                <span className="field-hint">Opcional</span>
-              </label>
-              <input
-                id="songArtist"
-                type="text"
-                className="input-control"
-                placeholder="Ex.: Alok, Coldplay, Gusttavo Lima..."
-                value={songArtist}
-                onChange={(e) => setSongArtist(e.target.value)}
-                disabled={isSubmitting}
-              />
-            </div>
-
-            <div className="field-group">
-              <label htmlFor="songTitle" className="field-label">
-                <span>Nome da música</span>
-                <span className="field-hint">Obrigatório</span>
-              </label>
-              <input
-                id="songTitle"
-                type="text"
-                className="input-control"
-                placeholder="Ex.: Viva La Vida"
-                value={songTitle}
-                onChange={(e) => setSongTitle(e.target.value)}
                 disabled={isSubmitting}
                 required
               />
