@@ -127,7 +127,7 @@ export default function AdminPanel() {
     restoreAdminSessionAndList()
       .then((res) => {
         if (!active) return;
-        if (res?.authenticated) {
+        if (res) {
           setAuthenticated(true);
           setSubmissions(res.submissions || []);
           if (res.settings) setSiteSettings(res.settings);
