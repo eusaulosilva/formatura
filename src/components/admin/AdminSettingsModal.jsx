@@ -29,6 +29,7 @@ export default function AdminSettingsModal({
   const [locationsText, setLocationsText] = useState('');
   const [locationDeadlines, setLocationDeadlines] = useState({});
   const [notificationEmail, setNotificationEmail] = useState('');
+  const [notifyOnUpload, setNotifyOnUpload] = useState(true);
   const [closedMessage, setClosedMessage] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [saving, setSaving] = useState(false);
@@ -46,7 +47,9 @@ export default function AdminSettingsModal({
       dlMap[loc] = isoToDatetimeLocal(raw);
     });
     setLocationDeadlines(dlMap);
-    setNotificationEmail(siteSettings.notifyEmail || siteSettings.notificationEmail || '');
+    const initialEmail = siteSettings.notifyEmail || siteSettings.notificationEmail || '';
+    setNotificationEmail(initialEmail);
+    setNotifyOnUpload(initialEmail ? siteSettings.notifyOnUpload !== false : Boolean(siteSettings.notifyOnUpload));
     setClosedMessage(siteSettings.closedMessage || '');
     setLogoUrl(siteSettings.logoUrl || siteSettings.logoDataUrl || '');
   }, [isOpen, siteSettings]);
@@ -85,6 +88,7 @@ export default function AdminSettingsModal({
         locationDeadlines: nextDeadlines,
         deadlineAt: '',
         notifyEmail: notificationEmail.trim(),
+        notifyOnUpload: Boolean(notificationEmail.trim()) && notifyOnUpload,
         closedMessage: closedMessage.trim(),
         logoUrl,
       });
@@ -220,7 +224,11 @@ export default function AdminSettingsModal({
                 className="input-control"
                 placeholder="seuemail@gmail.com"
                 value={notificationEmail}
-                onChange={(e) => setNotificationEmail(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNotificationEmail(val);
+                  if (val.trim() && !notifyOnUpload) setNotifyOnUpload(true);
+                }}
               />
               <button
                 type="button"
@@ -232,6 +240,14 @@ export default function AdminSettingsModal({
                 <span>Testar</span>
               </button>
             </div>
+            <label className="checkbox-row" style={{ marginTop: '0.5rem' }}>
+              <input
+                type="checkbox"
+                checked={notifyOnUpload}
+                onChange={(e) => setNotifyOnUpload(e.target.checked)}
+              />
+              <span>Receber aviso por e-mail a cada nova música enviada</span>
+            </label>
           </div>
 
           <div className="field-group">

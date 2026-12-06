@@ -427,20 +427,24 @@ export async function submitStudentSong({
     onProgress?.(50, 'Verificando pasta local...', 'uploading');
     const existing = await demoGetAllRecords();
 
-    const duplicate = existing.find(
-      (r) =>
-        r.location.toLowerCase() === cleanLocation.toLowerCase() &&
-        r.student_name.trim().toLowerCase() === trimmedName.toLowerCase() &&
-        sha256 &&
-        r.sha256 === sha256
-    );
-    if (duplicate) {
-      throw new Error(
-        `Esta mesma música já foi enviada anteriormente para "${trimmedName}" na pasta ${cleanLocation} (${duplicate.download_filename}).`
-      );
-    }
-
     if (!confirmClassDuplicate) {
+      const duplicate = existing.find(
+        (r) =>
+          r.location.toLowerCase() === cleanLocation.toLowerCase() &&
+          r.student_name.trim().toLowerCase() === trimmedName.toLowerCase() &&
+          sha256 &&
+          r.sha256 === sha256
+      );
+      if (duplicate) {
+        const dupErr = new Error(
+          `Esta mesma música já foi enviada anteriormente para "${trimmedName}" na pasta ${cleanLocation} (${duplicate.download_filename}).`
+        );
+        dupErr.code = 'CLASS_DUPLICATE';
+        dupErr.matchedStudent = trimmedName;
+        dupErr.matchedSong = duplicate.download_filename;
+        throw dupErr;
+      }
+
       const classDup = findDemoClassmateDuplicate(
         existing,
         cleanLocation,
