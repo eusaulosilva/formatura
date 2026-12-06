@@ -1,13 +1,12 @@
 import React from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
-  Circle,
+  Check,
   Clock3,
   Download,
   Edit3,
+  Folder,
   Loader2,
-  MapPin,
   MessageCircle,
   Pause,
   Play,
@@ -17,10 +16,20 @@ import {
 import {
   buildProtocolCode,
   buildWhatsAppLink,
-  formatDateBR,
+  formatDatePartsBR,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
 } from '../../utils/audioUtils.js';
+
+function getInitials(name) {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'FM';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export default function SubmissionsTable({
   items,
@@ -38,25 +47,25 @@ export default function SubmissionsTable({
 }) {
   if (!items.length) {
     return (
-      <div className="card admin-empty-card">
-        <p>Nenhuma música encontrada com os filtros atuais.</p>
+      <div className="card empty-state">
+        <h3>Nenhuma música encontrada</h3>
+        <p>Ajuste os filtros ou aguarde os formandos enviarem as músicas.</p>
       </div>
     );
   }
 
   return (
-    <section className="card admin-table-card">
-      <div className="admin-table-scroll">
-        <table className="admin-table">
+    <section className="card table-card">
+      <div className="table-scroll">
+        <table className="submissions-table">
           <thead>
             <tr>
-              <th>Status</th>
               <th>Formando</th>
-              <th>Local</th>
-              <th>Música &amp; Trecho</th>
+              <th>Pasta / Local</th>
               <th>WhatsApp</th>
+              <th>Arquivo / Início</th>
               <th>Enviado em</th>
-              <th className="col-actions">Ações</th>
+              <th style={{ textAlign: 'right' }}>Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -70,61 +79,30 @@ export default function SubmissionsTable({
               const protocol = item.protocol || buildProtocolCode(item.id);
               const startDisp = normalizeStartTimeDisplay(item.start_time || item.startTime);
               const durDisp = normalizeDurationDisplay(item.duration_formatted || item.durationFormatted);
-              const createdAt = item.created_at || item.submittedAt || item.createdAt;
+              const dateParts = formatDatePartsBR(item.created_at || item.submittedAt || item.createdAt);
 
               return (
-                <tr key={item.id} className={item.reviewed ? 'row-reviewed' : ''}>
+                <tr key={item.id} className={isPlaying ? 'row-playing' : ''}>
                   <td>
-                    <button
-                      type="button"
-                      className={`review-pill-btn ${item.reviewed ? 'reviewed' : 'pending'}`}
-                      onClick={() => onToggleReviewed(item)}
-                      disabled={togglingReviewId === item.id}
-                      title={item.reviewed ? 'Marcar como pendente' : 'Marcar como conferido'}
-                    >
-                      {togglingReviewId === item.id ? (
-                        <Loader2 size={13} className="spin" />
-                      ) : item.reviewed ? (
-                        <CheckCircle2 size={13} />
-                      ) : (
-                        <Circle size={13} />
-                      )}
-                      <span>{item.reviewed ? 'Conferido' : 'Pendente'}</span>
-                    </button>
-                  </td>
-
-                  <td>
-                    <div className="table-student-name">{studentName}</div>
-                    <div className="table-sub-meta">
-                      {protocol && <span className="protocol-mini">{protocol}</span>}
-                      {isDuplicate && (
-                        <span
-                          className="duplicate-mini-badge"
-                          title="Outro formando no mesmo local enviou uma música com título parecido"
-                        >
-                          <AlertTriangle size={11} />
-                          Música repetida
-                        </span>
-                      )}
+                    <div className="student-cell">
+                      <div className="student-avatar" aria-hidden="true">
+                        {getInitials(studentName)}
+                      </div>
+                      <div className="student-info">
+                        <div className="student-name-cell">{studentName}</div>
+                        <div className="meta-sub">
+                          <span className="meta-ellipsis">{protocol}</span>
+                          {item.reviewed && <span className="verified-inline">• Conferida</span>}
+                        </div>
+                      </div>
                     </div>
                   </td>
 
                   <td>
-                    <span className="location-pill">
-                      <MapPin size={12} />
-                      {item.location}
+                    <span className="folder-badge">
+                      <Folder size={12} />
+                      <span>{item.location}</span>
                     </span>
-                  </td>
-
-                  <td>
-                    <div className="table-song-title">{songDisplay}</div>
-                    <div className="table-sub-meta">
-                      {durDisp && <span>{durDisp} •</span>}
-                      <span className={`start-badge ${startDisp && startDisp !== '00:00' ? 'custom' : ''}`}>
-                        <Clock3 size={11} />
-                        {!startDisp || startDisp === '00:00' ? 'Do início' : `Aos ${startDisp}`}
-                      </span>
-                    </div>
                   </td>
 
                   <td>
@@ -135,7 +113,7 @@ export default function SubmissionsTable({
                       )}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="whatsapp-table-link"
+                      className="phone-link"
                       title="Abrir conversa no WhatsApp"
                     >
                       <MessageCircle size={13} />
@@ -143,64 +121,119 @@ export default function SubmissionsTable({
                     </a>
                   </td>
 
-                  <td className="table-date-cell">{formatDateBR(createdAt)}</td>
+                  <td>
+                    <div className="file-cell">
+                      <div className="file-badge-row">
+                        <span className="file-badge" title={songDisplay}>
+                          {songDisplay}
+                        </span>
+                        {isDuplicate && (
+                          <span
+                            className="duplicate-mini-badge"
+                            title="Outro formando no mesmo local enviou esta mesma música"
+                          >
+                            <AlertTriangle size={11} />
+                            Música repetida
+                          </span>
+                        )}
+                      </div>
+                      <div className="file-meta-line">
+                        <span className="start-time-badge">
+                          <Clock3 size={11} />
+                          <span>{!startDisp || startDisp === '00:00' ? 'Início 00:00' : `Aos ${startDisp}`}</span>
+                        </span>
+                        {durDisp && <span className="meta-duration">{durDisp}</span>}
+                      </div>
+                    </div>
+                  </td>
 
-                  <td className="col-actions">
-                    <div className="table-actions">
+                  <td>
+                    <div className="date-cell">
+                      <div className="date-main">{dateParts.date}</div>
+                      <div className="date-time">{dateParts.time}</div>
+                    </div>
+                  </td>
+
+                  <td>
+                    <div className="row-actions">
                       <button
                         type="button"
-                        className={`icon-action-btn ${isPlaying ? 'active' : ''}`}
+                        className={`btn btn-sm ${isPlaying ? 'btn-playing' : 'btn-secondary'}`}
                         onClick={() => onTogglePlay(item)}
-                        title={isPlaying ? 'Pausar' : 'Ouvir música'}
                         disabled={isLoadingAudio}
+                        title={isPlaying ? 'Pausar música' : 'Ouvir música'}
                       >
                         {isLoadingAudio ? (
-                          <Loader2 size={15} className="spin" />
+                          <Loader2 size={13} className="spin" />
                         ) : isPlaying ? (
-                          <Pause size={15} />
+                          <Pause size={13} />
                         ) : (
-                          <Play size={15} />
+                          <Play size={13} />
                         )}
+                        <span>{isPlaying ? 'Pausar' : 'Ouvir'}</span>
                       </button>
 
                       <button
                         type="button"
-                        className="icon-action-btn"
+                        className={`btn btn-sm ${item.reviewed ? 'btn-reviewed' : 'btn-secondary'}`}
+                        title={
+                          item.reviewed
+                            ? 'Música conferida (clique para desmarcar)'
+                            : 'Marcar como conferida'
+                        }
+                        onClick={() => onToggleReviewed(item)}
+                        disabled={togglingReviewId === item.id}
+                      >
+                        {togglingReviewId === item.id ? (
+                          <Loader2 size={13} className="spin" />
+                        ) : (
+                          <Check size={13} />
+                        )}
+                        <span>{item.reviewed ? 'Conferida' : 'Conferir'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm btn-trim-highlight"
                         onClick={() => onOpenTrimmer(item)}
                         title="Cortar / ajustar áudio"
                       >
-                        <Scissors size={15} />
+                        <Scissors size={13} />
+                        <span>Cortar</span>
                       </button>
 
                       <button
                         type="button"
-                        className="icon-action-btn"
+                        className="btn btn-secondary btn-sm btn-icon"
                         onClick={() => onDownloadSingle(item)}
                         title="Baixar áudio"
+                        aria-label="Baixar áudio"
                       >
-                        <Download size={15} />
+                        <Download size={14} />
                       </button>
 
                       <button
                         type="button"
-                        className="icon-action-btn"
+                        className="btn btn-secondary btn-sm btn-icon"
                         onClick={() => onOpenEdit(item)}
-                        title="Editar nome ou local"
+                        title="Editar nome ou pasta"
+                        aria-label="Editar nome ou pasta"
                       >
-                        <Edit3 size={15} />
+                        <Edit3 size={14} />
                       </button>
 
                       <button
                         type="button"
-                        className="icon-action-btn danger"
+                        className="btn btn-danger btn-sm btn-icon"
                         onClick={() => onDelete(item)}
                         disabled={deletingId === item.id}
                         title="Excluir envio"
+                        aria-label="Excluir envio"
                       >
                         {deletingId === item.id ? (
-                          <Loader2 size={15} className="spin" />
+                          <Loader2 size={14} className="spin" />
                         ) : (
-                          <Trash2 size={15} />
+                          <Trash2 size={14} />
                         )}
                       </button>
                     </div>

@@ -70,6 +70,7 @@ export default function StudentForm() {
   const [submitPhase, setSubmitPhase] = useState('');
   const [submitPercent, setSubmitPercent] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
+  const [classDuplicateInfo, setClassDuplicateInfo] = useState(null);
   const [submittedRecord, setSubmittedRecord] = useState(null);
   const [lastSubmittedPhone, setLastSubmittedPhone] = useState('');
 
@@ -207,6 +208,7 @@ export default function StudentForm() {
   const handleSelectLocation = (nextLocation) => {
     setLocation(nextLocation);
     setErrorMessage('');
+    setClassDuplicateInfo(null);
     if (effectiveUploadFile && nextLocation !== location) {
       startPreuploadForFile(effectiveUploadFile, nextLocation);
     }
@@ -223,6 +225,7 @@ export default function StudentForm() {
     setValidatingAudio(false);
     setPreviewUrl('');
     setPreviewCurrentSec(0);
+    setClassDuplicateInfo(null);
     setOptState({ status: 'idle', note: '', pct: 0 });
     setPreuploadRatio(0);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -230,6 +233,7 @@ export default function StudentForm() {
 
   const handlePickFile = async (file) => {
     setErrorMessage('');
+    setClassDuplicateInfo(null);
     const check = validateAudioFile(file, APP_CONFIG);
     if (!check.valid) {
       setErrorMessage(check.error);
@@ -305,9 +309,9 @@ export default function StudentForm() {
     audio.play().catch(() => {});
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const executeSubmit = async (confirmClassDuplicate = false) => {
     setErrorMessage('');
+    setClassDuplicateInfo(null);
 
     if (!location) {
       setErrorMessage('Selecione o local da sua formatura.');
@@ -333,30 +337,23 @@ export default function StudentForm() {
       setErrorMessage('Aguarde a verificação do arquivo de áudio terminar.');
       return;
     }
-    if (!metaValidCheck()) {
+    if (audioMeta && audioMeta.valid === false) {
+      setErrorMessage(audioMeta.error || 'Este arquivo de áudio parece corrompido. Escolha outro arquivo válido.');
       return;
     }
-
-    function metaValidCheck() {
-      if (audioMeta && audioMeta.valid === false) {
-        setErrorMessage(audioMeta.error || 'Este arquivo de áudio parece corrompido. Escolha outro arquivo válido.');
-        return false;
-      }
-      if (startMode === 'custom' && !parsedStartPreview.valid) {
-        setErrorMessage(parsedStartPreview.error || 'Informe um minuto inicial válido (ex.: 01:15).');
-        return false;
-      }
-      if (
-        startMode === 'custom' &&
-        audioMeta?.durationSeconds > 0 &&
-        parsedStartPreview.seconds >= Math.floor(audioMeta.durationSeconds)
-      ) {
-        setErrorMessage(
-          `O minuto inicial (${parsedStartPreview.formatted}) precisa ser menor que a duração total da música (${normalizeDurationDisplay(audioMeta.durationFormatted)}).`
-        );
-        return false;
-      }
-      return true;
+    if (startMode === 'custom' && !parsedStartPreview.valid) {
+      setErrorMessage(parsedStartPreview.error || 'Informe um minuto inicial válido (ex.: 01:15).');
+      return;
+    }
+    if (
+      startMode === 'custom' &&
+      audioMeta?.durationSeconds > 0 &&
+      parsedStartPreview.seconds >= Math.floor(audioMeta.durationSeconds)
+    ) {
+      setErrorMessage(
+        `O minuto inicial (${parsedStartPreview.formatted}) precisa ser menor que a duração total da música (${normalizeDurationDisplay(audioMeta.durationFormatted)}).`
+      );
+      return;
     }
 
     setIsSubmitting(true);
@@ -375,6 +372,7 @@ export default function StudentForm() {
         file: fileToSend,
         originalDisplayFilename: selectedFile.name,
         preuploadHandle: preuploadRef.current || null,
+        confirmClassDuplicate,
         onProgress: (percent, phase) => {
           if (phase) setSubmitPhase(phase);
           if (typeof percent === 'number') setSubmitPercent(percent);
@@ -385,10 +383,23 @@ export default function StudentForm() {
       setSubmittedRecord(record);
       preuploadRef.current = null;
     } catch (err) {
-      setErrorMessage(err?.message || 'Não foi possível concluir o envio. Tente novamente.');
+      if (err?.code === 'CLASS_DUPLICATE') {
+        setClassDuplicateInfo({
+          matchedStudent: err.matchedStudent || 'outro formando',
+          matchedSong: err.matchedSong || selectedFile.name,
+          message: err.message,
+        });
+      } else {
+        setErrorMessage(err?.message || 'Não foi possível concluir o envio. Tente novamente.');
+      }
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    executeSubmit(false);
   };
 
   const handleSendAnother = () => {
@@ -578,7 +589,7 @@ export default function StudentForm() {
 
             <div className="field-group">
               <label htmlFor="studentName" className="field-label">
-                <span>Nome completo do formando</span>
+                <span>2. Nome completo do formando</span>
                 <span className="field-hint">Obrigatório</span>
               </label>
               <input
@@ -647,6 +658,41 @@ export default function StudentForm() {
               }}
               onTestStartPoint={handleTestStartPoint}
             />
+
+            {classDuplicateInfo && (
+              <div className="duplicate-confirm-card" role="alert">
+                <div className="duplicate-confirm-head">
+                  <AlertCircle size={18} />
+                  <strong>Música já enviada por outro formando</strong>
+                </div>
+                <p>
+                  <strong>{classDuplicateInfo.matchedStudent}</strong> já enviou uma música parecida ou idêntica (
+                  <em>{classDuplicateInfo.matchedSong}</em>) para <strong>{location}</strong>.
+                </p>
+                <p className="duplicate-confirm-sub">
+                  Se desejar, você pode trocar o arquivo acima ou confirmar que quer enviar esta música mesmo assim
+                  (a organização também será avisada).
+                </p>
+                <div className="duplicate-confirm-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setClassDuplicateInfo(null)}
+                    disabled={isSubmitting}
+                  >
+                    Trocar música
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => executeSubmit(true)}
+                    disabled={isSubmitting}
+                  >
+                    Enviar mesmo assim
+                  </button>
+                </div>
+              </div>
+            )}
 
             {errorMessage && (
               <div className="alert alert-error" role="alert">

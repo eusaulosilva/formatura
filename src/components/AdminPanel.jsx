@@ -190,25 +190,33 @@ export default function AdminPanel() {
     return Array.from(set);
   }, [siteSettings.locations, submissions]);
 
-  // Detecta músicas repetidas no mesmo local
+  // Detecta músicas repetidas no mesmo local (por SHA-256 ou nome parecido)
   const duplicateIds = useMemo(() => {
-    const counts = new Map();
+    const titleCounts = new Map();
+    const shaCounts = new Map();
     submissions.forEach((s) => {
+      const loc = s.location || '';
       const norm = normalizeSongTitleForComparison(
         s.original_filename || s.download_filename || s.songTitle
       );
-      if (!norm) return;
-      const key = `${s.location || ''}::${norm}`;
-      counts.set(key, (counts.get(key) || 0) + 1);
+      if (norm) {
+        const key = `${loc}::${norm}`;
+        titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
+      }
+      if (s.sha256) {
+        const shaKey = `${loc}::${s.sha256}`;
+        shaCounts.set(shaKey, (shaCounts.get(shaKey) || 0) + 1);
+      }
     });
     const dupes = new Set();
     submissions.forEach((s) => {
+      const loc = s.location || '';
       const norm = normalizeSongTitleForComparison(
         s.original_filename || s.download_filename || s.songTitle
       );
-      if (!norm) return;
-      const key = `${s.location || ''}::${norm}`;
-      if ((counts.get(key) || 0) > 1) dupes.add(s.id);
+      const titleHit = norm && (titleCounts.get(`${loc}::${norm}`) || 0) > 1;
+      const shaHit = s.sha256 && (shaCounts.get(`${loc}::${s.sha256}`) || 0) > 1;
+      if (titleHit || shaHit) dupes.add(s.id);
     });
     return dupes;
   }, [submissions]);
@@ -546,21 +554,15 @@ export default function AdminPanel() {
   );
 
   return (
-    <div className="page-wrapper admin-shell">
-
-      <main className="admin-container">
-        <header className="admin-header">
+    <div className="page-wrapper">
+      <main className="admin-shell">
+        <header className="admin-topbar">
           <div className="admin-brand">
-            <div className="admin-brand-icon">
-              <GraduationCap size={22} />
-            </div>
-            <div>
-              <h1>{siteSettings.eventName || APP_CONFIG.eventName}</h1>
-              <p>Painel de Organização • Gestão de Músicas</p>
-            </div>
+            <h1>{siteSettings.eventName || APP_CONFIG.eventName}</h1>
+            <p className="admin-brand-sub">Painel de Organização • Gestão de Músicas</p>
           </div>
 
-          <div className="admin-header-actions">
+          <div className="topbar-actions">
             <a href="#/" className="btn btn-secondary btn-sm">
               <ArrowLeft size={15} />
               <span>Formulário</span>
@@ -595,15 +597,21 @@ export default function AdminPanel() {
         </header>
 
         {/* Barra de status e prazos */}
-        <section className="admin-status-bar">
-          <div className="status-bar-left">
+        <section className={`submission-status-bar ${siteSettings.submissionsOpen ? 'open' : 'closed'}`}>
+          <div className="submission-status-info">
             <span className={`status-dot ${siteSettings.submissionsOpen ? 'open' : 'closed'}`} />
-            <span>
-              Formulário{' '}
-              <strong>{siteSettings.submissionsOpen ? 'ABERTO para envios' : 'ENCERRADO manualmente'}</strong>
-            </span>
+            <div>
+              <div className="submission-status-title">
+                Formulário {siteSettings.submissionsOpen ? 'ABERTO para envios' : 'ENCERRADO manualmente'}
+              </div>
+              <div className="submission-status-sub">
+                {hasAnyDeadline
+                  ? 'Fechamento automático configurado por local'
+                  : 'Nenhum prazo automático definido'}
+              </div>
+            </div>
           </div>
-          <div className="status-bar-right">
+          <div className="submission-status-actions">
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSettingsModal(true)}>
               <Clock3 size={14} />
               <span>{hasAnyDeadline ? 'Alterar Prazos' : 'Definir Prazos'}</span>
@@ -620,7 +628,7 @@ export default function AdminPanel() {
         </section>
 
         {/* Cards de resumo clicáveis */}
-        <section className="admin-stats-grid">
+        <section className="stats-grid">
           <button
             type="button"
             className={`stat-card ${reviewFilter === 'all' ? 'active' : ''}`}

@@ -1130,3 +1130,40 @@
     gap: 0.25rem;
   }
 }
+
+/* === Card de aviso/confirmação de música repetida na turma === */
+.duplicate-confirm-card {
+  margin-bottom: 1rem;
+  padding: 1rem 1.1rem;
+  border-radius: 14px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fef3c7;
+}
+
+.duplicate-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #fbbf24;
+  margin-bottom: 0.45rem;
+  font-size: 0.94rem;
+}
+
+.duplicate-confirm-card p {
+  margin: 0 0 0.45rem;
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.duplicate-confirm-sub {
+  color: #fde68a;
+  font-size: 0.82rem !important;
+}
+
+.duplicate-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
