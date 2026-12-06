@@ -10,6 +10,7 @@ import {
   Loader2,
   Save,
   Search,
+  Send,
   Users,
   X,
 } from 'lucide-react';
@@ -132,15 +133,19 @@ export default function ClassChecklistModal({
     }
   };
 
-  const handleCopyCharge = async () => {
+  const buildChargeMessage = () => {
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
     const namesBlock = matchResult.missing.map((n, idx) => `${idx + 1}. ${n}`).join('\n');
-    const msg =
+    return (
       `🎓 *Formatura (${selectedLoc}) — Músicas Pendentes*\n\n` +
       `Pessoal, faltam *${matchResult.missing.length}* formandos enviarem a música da colação de grau:\n\n` +
       `${namesBlock}\n\n` +
-      `🔗 Enviem pelo link oficial:\n${baseUrl}`;
-    const copied = await copyTextToClipboard(msg);
+      `🔗 Enviem pelo link oficial:\n${baseUrl}`
+    );
+  };
+
+  const handleCopyCharge = async () => {
+    const copied = await copyTextToClipboard(buildChargeMessage());
     showToast(copied ? 'Cobrança copiada para o WhatsApp!' : 'Não foi possível copiar automaticamente.');
   };
 
@@ -283,10 +288,22 @@ export default function ClassChecklistModal({
                   Faltam enviar ({filteredMissing.length})
                 </span>
                 {matchResult.missing.length > 0 && (
-                  <button type="button" className="btn-whatsapp-sm" onClick={handleCopyCharge}>
-                    <Copy size={13} />
-                    <span>Copiar cobrança WhatsApp</span>
-                  </button>
+                  <div style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn-whatsapp-sm" onClick={handleCopyCharge}>
+                      <Copy size={13} />
+                      <span>Copiar</span>
+                    </button>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(buildChargeMessage())}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-whatsapp-sm"
+                      style={{ textDecoration: 'none' }}
+                    >
+                      <Send size={13} />
+                      <span>Enviar no Whats</span>
+                    </a>
+                  </div>
                 )}
               </div>
               <div className="checklist-scroll-list">
