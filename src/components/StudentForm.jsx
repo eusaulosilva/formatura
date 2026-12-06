@@ -63,7 +63,7 @@ export default function StudentForm() {
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewCurrentSec, setPreviewCurrentSec] = useState(0);
 
-  const [optState, setOptState] = useState({ status: 'idle', note: '', ratio: 0 });
+  const [optState, setOptState] = useState({ status: 'idle', note: '', pct: 0 });
   const [preuploadRatio, setPreuploadRatio] = useState(0);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -156,7 +156,7 @@ export default function StudentForm() {
   const selectedLocationOpen = location ? isLocationOpenAt(siteSettings, location, nowMs) : false;
 
   const parsedStartPreview = useMemo(() => {
-    if (startMode === 'beginning') return { ok: true, formatted: '00:00', seconds: 0 };
+    if (startMode === 'beginning') return { valid: true, formatted: '00:00', seconds: 0 };
     return parseStartTimeInput(startTimeInput);
   }, [startMode, startTimeInput]);
 
@@ -169,8 +169,8 @@ export default function StudentForm() {
       s3 &&
       (startMode === 'beginning' ||
         (Boolean(startTimeInput.trim()) &&
-          parsedStartPreview.ok &&
-          (!audioMeta?.durationSec || parsedStartPreview.seconds < audioMeta.durationSec)));
+          parsedStartPreview.valid &&
+          (!audioMeta?.durationSeconds || parsedStartPreview.seconds < audioMeta.durationSeconds)));
     return [
       { id: 1, label: 'Local', done: s1 },
       { id: 2, label: 'Dados', done: s2 },
@@ -223,14 +223,14 @@ export default function StudentForm() {
     setValidatingAudio(false);
     setPreviewUrl('');
     setPreviewCurrentSec(0);
-    setOptState({ status: 'idle', note: '', ratio: 0 });
+    setOptState({ status: 'idle', note: '', pct: 0 });
     setPreuploadRatio(0);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handlePickFile = async (file) => {
     setErrorMessage('');
-    const check = validateAudioFile(file);
+    const check = validateAudioFile(file, APP_CONFIG);
     if (!check.valid) {
       setErrorMessage(check.error);
       return;
@@ -248,27 +248,28 @@ export default function StudentForm() {
     setPreviewCurrentSec(0);
     setValidatingAudio(true);
     setPreuploadRatio(0);
-    setOptState({ status: 'idle', note: '', ratio: 0 });
+    setOptState({ status: 'idle', note: '', pct: 0 });
 
     const meta = await inspectAudioPlayability(file);
     if (seq !== pickSeqRef.current) return;
     setAudioMeta(meta);
     setValidatingAudio(false);
 
-    if (meta?.corrupted) {
+    if (!meta?.valid) {
       setErrorMessage(
-        'Não foi possível ler este arquivo de áudio (arquivo corrompido ou formato inválido). Tente exportar novamente ou escolher outro arquivo.'
+        meta?.error ||
+          'Não foi possível ler este arquivo de áudio (arquivo corrompido ou formato inválido). Tente escolher outro arquivo.'
       );
       return;
     }
 
     let uploadCandidate = file;
     try {
-      setOptState({ status: 'compressing', note: 'Otimizando áudio para o sistema de som...', ratio: 0 });
+      setOptState({ status: 'compressing', note: 'Otimizando áudio para o sistema de som...', pct: 0 });
       const result = await compressAudioFileForFastUpload(file, {
-        onProgress: (ratio) => {
+        onProgress: (pct) => {
           if (seq === pickSeqRef.current) {
-            setOptState((prev) => ({ ...prev, status: 'compressing', ratio }));
+            setOptState((prev) => ({ ...prev, status: 'compressing', pct: Math.round(pct || 0) }));
           }
         },
       });
@@ -282,14 +283,14 @@ export default function StudentForm() {
           note: result.wasCompressed
             ? `Otimizado em MP3 192 kbps (${savedPct})`
             : 'Áudio original preservado com qualidade máxima',
-          ratio: 1,
+          pct: 100,
         });
       }
     } catch {
       if (seq !== pickSeqRef.current) return;
       uploadCandidate = file;
       setEffectiveUploadFile(file);
-      setOptState({ status: 'done', note: 'Original mantido para envio seguro', ratio: 1 });
+      setOptState({ status: 'done', note: 'Original mantido para envio seguro', pct: 100 });
     }
 
     if (location && isLocationOpenAt(siteSettings, location, Date.now())) {
@@ -299,7 +300,7 @@ export default function StudentForm() {
 
   const handleTestStartPoint = () => {
     const audio = previewAudioRef.current;
-    if (!audio || !parsedStartPreview.ok) return;
+    if (!audio || !parsedStartPreview.valid) return;
     audio.currentTime = parsedStartPreview.seconds;
     audio.play().catch(() => {});
   };
@@ -332,23 +333,30 @@ export default function StudentForm() {
       setErrorMessage('Aguarde a verificação do arquivo de áudio terminar.');
       return;
     }
-    if (audioMeta?.corrupted) {
-      setErrorMessage('Este arquivo de áudio parece corrompido. Escolha outro arquivo válido.');
+    if (!metaValidCheck()) {
       return;
     }
-    if (!parsedStartPreview.ok) {
-      setErrorMessage(parsedStartPreview.error || 'Informe um minuto inicial válido (ex.: 01:15).');
-      return;
-    }
-    if (
-      startMode === 'custom' &&
-      audioMeta?.durationSec > 0 &&
-      parsedStartPreview.seconds >= Math.floor(audioMeta.durationSec)
-    ) {
-      setErrorMessage(
-        `O minuto inicial (${parsedStartPreview.formatted}) precisa ser menor que a duração total da música (${normalizeDurationDisplay(audioMeta.durationFormatted)}).`
-      );
-      return;
+
+    function metaValidCheck() {
+      if (audioMeta && audioMeta.valid === false) {
+        setErrorMessage(audioMeta.error || 'Este arquivo de áudio parece corrompido. Escolha outro arquivo válido.');
+        return false;
+      }
+      if (startMode === 'custom' && !parsedStartPreview.valid) {
+        setErrorMessage(parsedStartPreview.error || 'Informe um minuto inicial válido (ex.: 01:15).');
+        return false;
+      }
+      if (
+        startMode === 'custom' &&
+        audioMeta?.durationSeconds > 0 &&
+        parsedStartPreview.seconds >= Math.floor(audioMeta.durationSeconds)
+      ) {
+        setErrorMessage(
+          `O minuto inicial (${parsedStartPreview.formatted}) precisa ser menor que a duração total da música (${normalizeDurationDisplay(audioMeta.durationFormatted)}).`
+        );
+        return false;
+      }
+      return true;
     }
 
     setIsSubmitting(true);
@@ -362,12 +370,12 @@ export default function StudentForm() {
         studentName: studentName.trim(),
         phone: formatPhoneBR(phone),
         startTime: startMode === 'beginning' ? '00:00' : parsedStartPreview.formatted,
-        durationSeconds: audioMeta?.durationSec || 0,
+        durationSeconds: audioMeta?.durationSeconds || 0,
         durationFormatted: audioMeta?.durationFormatted || '',
         file: fileToSend,
         originalDisplayFilename: selectedFile.name,
         preuploadHandle: preuploadRef.current || null,
-        onProgress: ({ phase, percent }) => {
+        onProgress: (percent, phase) => {
           if (phase) setSubmitPhase(phase);
           if (typeof percent === 'number') setSubmitPercent(percent);
         },
@@ -491,12 +499,14 @@ export default function StudentForm() {
             onEditActiveChange={setIsEditActive}
           />
         ) : submittedRecord ? (
-          <SubmissionReceipt
-            submittedRecord={submittedRecord}
-            lastSubmittedPhone={lastSubmittedPhone}
-            eventName={siteSettings.eventName || APP_CONFIG.eventName}
-            onSendAnother={handleSendAnother}
-          />
+          <div className="card">
+            <SubmissionReceipt
+              submittedRecord={submittedRecord}
+              lastSubmittedPhone={lastSubmittedPhone}
+              eventName={siteSettings.eventName || APP_CONFIG.eventName}
+              onSendAnother={handleSendAnother}
+            />
+          </div>
         ) : allClosed ? (
           <section className="card closed-state">
             <div className="closed-icon">
@@ -631,11 +641,9 @@ export default function StudentForm() {
               onSelectBeginning={() => setStartMode('beginning')}
               onSelectCustom={() => setStartMode('custom')}
               onChangeStartTime={setStartTimeInput}
-              onUseCurrentPreview={(sec) => {
-                const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-                const ss = String(Math.floor(sec % 60)).padStart(2, '0');
+              onUseCurrentPreview={(formatted) => {
                 setStartMode('custom');
-                setStartTimeInput(`${mm}:${ss}`);
+                setStartTimeInput(formatted);
               }}
               onTestStartPoint={handleTestStartPoint}
             />

@@ -278,7 +278,7 @@ export default function AdminPanel() {
 
     setAudioLoadingId(item.id);
     try {
-      const { blob } = await downloadSubmissionBlob(item);
+      const blob = await downloadSubmissionBlob(item);
       if (playingObjectUrlRef.current) URL.revokeObjectURL(playingObjectUrlRef.current);
       const url = URL.createObjectURL(blob);
       playingObjectUrlRef.current = url;
@@ -354,8 +354,8 @@ export default function AdminPanel() {
     try {
       const name = item.student_name || item.studentName || 'arquivo';
       showToast(`Baixando ${name}...`);
-      const { blob, fileName } = await downloadSubmissionBlob(item);
-      triggerFileDownload(blob, fileName || item.download_filename || item.fileName || `${name}.mp3`);
+      const blob = await downloadSubmissionBlob(item);
+      triggerFileDownload(blob, item.download_filename || item.fileName || `${name}.mp3`);
     } catch (err) {
       showToast(err?.message || 'Erro ao baixar arquivo.');
     }
@@ -370,10 +370,9 @@ export default function AdminPanel() {
       for (let i = 0; i < filteredSubmissions.length; i += 1) {
         const item = filteredSubmissions[i];
         setZipProgress(`${i + 1}/${filteredSubmissions.length}`);
-        const { blob, fileName } = await downloadSubmissionBlob(item);
+        const blob = await downloadSubmissionBlob(item);
         let finalBlob = blob;
         let finalName =
-          fileName ||
           item.download_filename ||
           item.fileName ||
           `${item.student_name || item.studentName || 'musica'}.mp3`;
