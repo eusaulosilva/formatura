@@ -34,6 +34,7 @@ import {
 } from '../services/musicService.js';
 import {
   escapeHtml,
+  formatBytes,
   formatDateBR,
   generateSubmissionsCsv,
   normalizeDurationDisplay,
@@ -92,8 +93,10 @@ export default function AdminPanel() {
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [zipProgress, setZipProgress] = useState('');
 
-  // Áudio inline
+  // Áudio inline + barra fixa inferior
   const [playingId, setPlayingId] = useState(null);
+  const [playingSubmission, setPlayingSubmission] = useState(null);
+  const [audioUrl, setAudioUrl] = useState('');
   const [audioLoadingId, setAudioLoadingId] = useState(null);
   const audioRef = useRef(null);
   const playingObjectUrlRef = useRef('');
@@ -221,15 +224,30 @@ export default function AdminPanel() {
     return dupes;
   }, [submissions]);
 
+  const locationCounts = useMemo(() => {
+    const map = {};
+    availableLocations.forEach((loc) => {
+      map[loc] = 0;
+    });
+    submissions.forEach((s) => {
+      if (s.location) {
+        map[s.location] = (map[s.location] || 0) + 1;
+      }
+    });
+    return map;
+  }, [availableLocations, submissions]);
+
   const stats = useMemo(() => {
     const total = submissions.length;
     const reviewed = submissions.filter((s) => s.reviewed).length;
     const pending = total - reviewed;
+    const totalBytes = submissions.reduce((acc, s) => acc + (Number(s.file_size) || 0), 0);
     return {
       total,
       reviewed,
       pending,
       duplicates: duplicateIds.size,
+      totalBytes,
     };
   }, [submissions, duplicateIds]);
 
@@ -290,19 +308,8 @@ export default function AdminPanel() {
       if (playingObjectUrlRef.current) URL.revokeObjectURL(playingObjectUrlRef.current);
       const url = URL.createObjectURL(blob);
       playingObjectUrlRef.current = url;
-
-      if (!audioRef.current) {
-        audioRef.current = new Audio();
-        audioRef.current.onended = () => setPlayingId(null);
-      }
-      audioRef.current.src = url;
-      const startParsed = parseStartTimeInput(item.start_time || item.startTime || '00:00');
-      audioRef.current.onloadedmetadata = () => {
-        if (startParsed.ok && startParsed.seconds > 0 && startParsed.seconds < audioRef.current.duration) {
-          audioRef.current.currentTime = startParsed.seconds;
-        }
-      };
-      await audioRef.current.play();
+      setAudioUrl(url);
+      setPlayingSubmission(item);
       setPlayingId(item.id);
     } catch (err) {
       showToast(err?.message || 'Não foi possível reproduzir este áudio.');
@@ -311,6 +318,23 @@ export default function AdminPanel() {
       setAudioLoadingId(null);
     }
   };
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !audioUrl || !playingSubmission) return;
+    const startParsed = parseStartTimeInput(
+      playingSubmission.start_time || playingSubmission.startTime || '00:00'
+    );
+    const onLoaded = () => {
+      if (startParsed.valid && startParsed.seconds > 0 && startParsed.seconds < el.duration) {
+        el.currentTime = startParsed.seconds;
+      }
+      el.play().catch(() => {});
+    };
+    el.addEventListener('loadedmetadata', onLoaded, { once: true });
+    el.load();
+    return () => el.removeEventListener('loadedmetadata', onLoaded);
+  }, [audioUrl, playingSubmission]);
 
   const handleToggleReviewed = async (item) => {
     setTogglingReviewId(item.id);
@@ -387,7 +411,7 @@ export default function AdminPanel() {
 
         if (autoTrimInZip) {
           const parsed = parseStartTimeInput(item.start_time || item.startTime || '00:00');
-          if (parsed.ok && parsed.seconds > 0) {
+          if (parsed.valid && parsed.seconds > 0) {
             try {
               const audioBuffer = await decodeAudioBlob(blob);
               if (parsed.seconds < audioBuffer.duration - 1) {
@@ -627,60 +651,87 @@ export default function AdminPanel() {
           </div>
         </section>
 
-        {/* Cards de resumo clicáveis */}
+        {/* Estatísticas */}
         <section className="stats-grid">
           <button
             type="button"
-            className={`stat-card ${reviewFilter === 'all' ? 'active' : ''}`}
+            className={`stat-card stat-card-btn ${reviewFilter === 'all' ? 'active' : ''}`}
             onClick={() => setReviewFilter('all')}
           >
-            <div className="stat-icon">
-              <Music size={18} />
+            <div className="stat-label">
+              <Music size={13} />
+              <span>Total de Músicas</span>
             </div>
-            <div>
-              <div className="stat-value">{stats.total}</div>
-              <div className="stat-label">Músicas recebidas</div>
-            </div>
+            <div className="stat-value gold">{stats.total}</div>
           </button>
 
           <button
             type="button"
-            className={`stat-card pending-card ${reviewFilter === 'pending' ? 'active' : ''}`}
+            className={`stat-card stat-card-btn ${reviewFilter === 'pending' ? 'active' : ''}`}
             onClick={() => setReviewFilter(reviewFilter === 'pending' ? 'all' : 'pending')}
           >
-            <div className="stat-icon">
-              <Clock3 size={18} />
+            <div className="stat-label">
+              <Clock3 size={13} />
+              <span>Pendentes de conferência</span>
             </div>
-            <div>
-              <div className="stat-value">{stats.pending}</div>
-              <div className="stat-label">Pendentes de conferência</div>
-            </div>
+            <div className="stat-value">{stats.pending}</div>
           </button>
 
           <button
             type="button"
-            className={`stat-card reviewed-card ${reviewFilter === 'reviewed' ? 'active' : ''}`}
+            className={`stat-card stat-card-btn ${reviewFilter === 'reviewed' ? 'active' : ''}`}
             onClick={() => setReviewFilter(reviewFilter === 'reviewed' ? 'all' : 'reviewed')}
           >
-            <div className="stat-icon">
-              <CheckCircle2 size={18} />
+            <div className="stat-label">
+              <CheckCircle2 size={13} />
+              <span>Conferidas</span>
             </div>
-            <div>
-              <div className="stat-value">{stats.reviewed}</div>
-              <div className="stat-label">Já conferidas</div>
+            <div className="stat-value">
+              {stats.reviewed} / {stats.total}
             </div>
           </button>
 
           <div className="stat-card">
-            <div className="stat-icon warn">
-              <AlertTriangle size={18} />
+            <div className="stat-label">
+              <AlertTriangle size={13} />
+              <span>Músicas repetidas</span>
             </div>
-            <div>
-              <div className="stat-value">{stats.duplicates}</div>
-              <div className="stat-label">Músicas repetidas</div>
-            </div>
+            <div className={`stat-value ${stats.duplicates > 0 ? 'warn' : ''}`}>{stats.duplicates}</div>
+          </div>
+
+          <div className="stat-card">
+            <div className="stat-label">Espaço Total</div>
+            <div className="stat-value">{formatBytes(stats.totalBytes)}</div>
           </div>
         </section>
+
+        {/* Abas rápidas por pasta/local */}
+        <div className="location-tabs" role="tablist" aria-label="Filtrar por local">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={locationFilter === 'all'}
+            className={`location-tab ${locationFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setLocationFilter('all')}
+          >
+            <span>Todos os locais</span>
+            <span className="location-tab-count">{submissions.length}</span>
+          </button>
+
+          {availableLocations.map((loc) => (
+            <button
+              key={loc}
+              type="button"
+              role="tab"
+              aria-selected={locationFilter === loc}
+              className={`location-tab ${locationFilter === loc ? 'active' : ''}`}
+              onClick={() => setLocationFilter(loc)}
+            >
+              <span>{loc}</span>
+              <span className="location-tab-count">{locationCounts[loc] || 0}</span>
+            </button>
+          ))}
+        </div>
 
         <AdminToolbar
           searchQuery={searchQuery}
@@ -720,6 +771,48 @@ export default function AdminPanel() {
           onOpenEdit={(item) => setEditingSubmission(item)}
           onDelete={handleDelete}
         />
+
+        {/* Player fixo inferior */}
+        {playingSubmission && audioUrl && (
+          <div className="player-bar">
+            <div className="player-info">
+              <div className="player-title">
+                {playingSubmission.location} /{' '}
+                {playingSubmission.download_filename || playingSubmission.original_filename}
+              </div>
+              <div className="player-subtitle">
+                {playingSubmission.student_name} • {playingSubmission.phone}
+                {normalizeStartTimeDisplay(playingSubmission.start_time)
+                  ? ` • Início: ${normalizeStartTimeDisplay(playingSubmission.start_time)}`
+                  : ''}
+              </div>
+            </div>
+            {normalizeStartTimeDisplay(playingSubmission.start_time) && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const parsed = parseStartTimeInput(playingSubmission.start_time);
+                  if (audioRef.current && parsed.valid) {
+                    audioRef.current.currentTime = parsed.seconds;
+                    audioRef.current.play().catch(() => {});
+                  }
+                }}
+              >
+                Pular para {normalizeStartTimeDisplay(playingSubmission.start_time)}
+              </button>
+            )}
+            <audio
+              ref={audioRef}
+              className="player-audio"
+              src={audioUrl}
+              controls
+              onPlay={() => setPlayingId(playingSubmission.id)}
+              onPause={() => setPlayingId(null)}
+              onEnded={() => setPlayingId(null)}
+            />
+          </div>
+        )}
       </main>
 
       {toastMessage && (

@@ -553,20 +553,29 @@ export default function StudentForm() {
                   <ExternalLink size={11} />
                 </a>
               </div>
-              <ul className="instructions-list">
-                <li>
-                  <strong>Prazo de envio:</strong> confira a data de fechamento do seu local abaixo — após o prazo o
-                  envio desativa automaticamente.
-                </li>
-                <li>
-                  <strong>Trecho da música:</strong> você pode enviar a música já cortada <em>ou</em> enviar inteira e
-                  escolher o minuto inicial abaixo.
-                </li>
-                <li>
-                  <strong>Combine com a turma:</strong> converse no grupo para evitar músicas repetidas entre os
-                  formandos.
-                </li>
-              </ul>
+              <div className="instructions-grid">
+                <div className="instruction-item">
+                  <span className="instruction-num">1</span>
+                  <span>
+                    <strong>Prazo de envio:</strong> confira a data de fechamento do seu local abaixo — após o prazo o
+                    envio desativa automaticamente.
+                  </span>
+                </div>
+                <div className="instruction-item">
+                  <span className="instruction-num">2</span>
+                  <span>
+                    <strong>Trecho da música:</strong> você pode enviar a música já cortada <em>ou</em> enviar inteira e
+                    escolher o minuto inicial abaixo.
+                  </span>
+                </div>
+                <div className="instruction-item">
+                  <span className="instruction-num">3</span>
+                  <span>
+                    <strong>Combine com a turma:</strong> se outra pessoa do mesmo local já tiver enviado a mesma
+                    música, você verá um aviso antes de confirmar.
+                  </span>
+                </div>
+              </div>
             </div>
 
             <div className="form-stepper" aria-label="Progresso do preenchimento">
