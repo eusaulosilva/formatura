@@ -1,12 +1,12 @@
 import React from 'react';
 import {
-  Download,
   FileSpreadsheet,
   FolderDown,
   Loader2,
   MessageCircle,
   Printer,
   Search,
+  Trash2,
   Users,
 } from 'lucide-react';
 
@@ -30,8 +30,10 @@ export default function AdminToolbar({
   zipProgress,
   downloadingZip,
   totalFiltered,
+  totalAll,
   onOpenTemplates,
   onOpenChecklist,
+  onOpenClearAll,
 }) {
   return (
     <section className="card admin-toolbar-card">
@@ -113,6 +115,16 @@ export default function AdminToolbar({
           >
             <FileSpreadsheet size={15} />
             <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            onClick={onOpenClearAll}
+            disabled={totalAll === 0}
+            title="Move todos os arquivos para a Lixeira do Google Drive e limpa a planilha"
+          >
+            <Trash2 size={15} />
+            <span>Limpar tudo</span>
           </button>
         </div>
 

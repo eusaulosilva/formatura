@@ -59,6 +59,16 @@ export async function demoPutRecord(record) {
   });
 }
 
+export async function demoClearAllRecords() {
+  const db = await openDemoDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DEMO_STORE_NAME, 'readwrite');
+    tx.objectStore(DEMO_STORE_NAME).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function demoGetRecordById(id) {
   const db = await openDemoDb();
   return new Promise((resolve, reject) => {

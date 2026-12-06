@@ -1765,3 +1765,90 @@ button.stat-card-btn.active {
 .input-with-icon .input-control {
   padding-left: 36px;
 }
+
+/* === Linhas de local/prazo no modal de Configurações === */
+.settings-location-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(9, 13, 26, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.settings-location-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.settings-location-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.settings-location-deadline {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.settings-location-deadline .input-control {
+  flex: 1;
+}
+
+/* === Seções organizadas do modal de Configurações === */
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.settings-section-box {
+  padding: 0.95rem 1rem;
+  border-radius: 12px;
+  background: rgba(9, 13, 26, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.settings-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+  color: #f6d37e;
+  margin-bottom: 0.85rem;
+}
+
+.per-location-config-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.per-location-config-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.per-location-deadline-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.per-location-deadline-input-row .input-control {
+  flex: 1;
+}

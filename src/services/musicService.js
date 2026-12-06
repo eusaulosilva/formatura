@@ -41,6 +41,7 @@ import {
   withNetworkRetry
 } from './apiClient.js';
 import {
+  demoClearAllRecords,
   demoDeleteRecord,
   demoGetAllRecords,
   demoGetRecordById,
@@ -291,6 +292,9 @@ export async function saveAdminSettings(nextSettings) {
     closedLocations: nextSettings.closedLocations || [],
     notifyEmail: nextSettings.notifyEmail,
     notifyOnUpload: Boolean(nextSettings.notifyOnUpload),
+    ...(typeof nextSettings.closedMessage === 'string'
+      ? { closedMessage: nextSettings.closedMessage }
+      : {}),
     ...(nextSettings.expectedStudents ? { expectedStudents: nextSettings.expectedStudents } : {})
   });
   const settings = normalizeSettingsPayload(data.settings || nextSettings);
@@ -1147,6 +1151,30 @@ export async function deleteSubmission(submission) {
     token,
     id: submission.id
   });
+}
+
+export async function deleteAllSubmissions() {
+  audioBlobCache.clear();
+  audioBlobCacheBytes = 0;
+  await clearAllOfflineAudioBlobs();
+  saveOfflineSubmissionsSnapshot({
+    submissions: [],
+    driveFolderUrl: '',
+    sheetUrl: '',
+    settings: getCachedFormStatus()
+  });
+
+  if (getServiceMode() === 'demo') {
+    await demoClearAllRecords();
+    return { deletedCount: 0 };
+  }
+
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  const data = await callAppsScript({
+    action: 'delete_all',
+    token
+  });
+  return { deletedCount: Number(data.deletedCount) || 0 };
 }
 
 export async function saveTrimmedAudioToDrive(submission, wavBlob, durationFormatted, onProgress) {

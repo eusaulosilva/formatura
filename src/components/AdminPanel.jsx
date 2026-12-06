@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { APP_CONFIG } from '../config.js';
 import {
+  deleteAllSubmissions,
   deleteSubmission,
   downloadSubmissionBlob,
   getCachedFormStatus,
@@ -57,6 +58,7 @@ import WhatsAppTemplatesModal from './admin/WhatsAppTemplatesModal.jsx';
 import AdminSettingsModal from './admin/AdminSettingsModal.jsx';
 import EditSubmissionModal from './admin/EditSubmissionModal.jsx';
 import CloseSubmissionsModal from './admin/CloseSubmissionsModal.jsx';
+import ClearAllModal from './admin/ClearAllModal.jsx';
 
 function triggerFileDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -115,6 +117,8 @@ export default function AdminPanel() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [savingCloseStatus, setSavingCloseStatus] = useState(false);
+  const [showClearAllModal, setShowClearAllModal] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   const serviceMode = getServiceMode();
   const toastTimerRef = useRef(null);
@@ -365,6 +369,32 @@ export default function AdminPanel() {
       showToast(err?.message || 'Erro ao excluir envio.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleDeleteAll = async () => {
+    setClearingAll(true);
+    try {
+      const res = await deleteAllSubmissions();
+      if (audioRef.current) audioRef.current.pause();
+      if (playingObjectUrlRef.current) {
+        URL.revokeObjectURL(playingObjectUrlRef.current);
+        playingObjectUrlRef.current = '';
+      }
+      setPlayingId(null);
+      setPlayingSubmission(null);
+      setAudioUrl('');
+      setSubmissions([]);
+      setShowClearAllModal(false);
+      showToast(
+        res?.deletedCount
+          ? `${res.deletedCount} arquivos movidos para a Lixeira do Drive e lista limpa.`
+          : 'Todos os arquivos foram limpos.'
+      );
+    } catch (err) {
+      showToast(err?.message || 'Erro ao limpar arquivos.');
+    } finally {
+      setClearingAll(false);
     }
   };
 
@@ -753,8 +783,10 @@ export default function AdminPanel() {
           zipProgress={zipProgress}
           downloadingZip={downloadingZip}
           totalFiltered={filteredSubmissions.length}
+          totalAll={submissions.length}
           onOpenTemplates={() => setShowTemplatesModal(true)}
           onOpenChecklist={() => setShowChecklistModal(true)}
+          onOpenClearAll={() => setShowClearAllModal(true)}
         />
 
         <SubmissionsTable
@@ -880,6 +912,14 @@ export default function AdminPanel() {
         onClose={() => setShowCloseModal(false)}
         onConfirm={handleToggleSubmissionsStatus}
         saving={savingCloseStatus}
+      />
+
+      <ClearAllModal
+        isOpen={showClearAllModal}
+        totalCount={submissions.length}
+        onClose={() => setShowClearAllModal(false)}
+        onConfirm={handleDeleteAll}
+        deleting={clearingAll}
       />
     </div>
   );
