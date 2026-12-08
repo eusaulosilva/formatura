@@ -15,6 +15,42 @@ function detectRoute() {
   return 'form';
 }
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || '' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="page-wrapper">
+          <div className="login-wrapper">
+            <div className="card login-card" style={{ textAlign: 'center', maxWidth: 460 }}>
+              <h2 style={{ margin: '0 0 0.5rem', color: '#f6d37e' }}>Algo saiu fora do esperado</h2>
+              <p style={{ color: '#cbd5e1', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
+                Ocorreu um erro inesperado ao renderizar esta tela. Clique abaixo para recarregar com segurança.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => window.location.reload()}
+              >
+                Recarregar página
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [route, setRoute] = useState(detectRoute);
 
@@ -45,21 +81,23 @@ export default function App() {
     }
   }
 
-  if (route === 'admin') {
-    return (
-      <Suspense
-        fallback={
-          <div className="login-wrapper">
-            <div className="card login-card" style={{ textAlign: 'center' }}>
-              <p style={{ margin: 0, color: 'var(--text-secondary)' }}>Carregando painel...</p>
+  return (
+    <AppErrorBoundary>
+      {route === 'admin' ? (
+        <Suspense
+          fallback={
+            <div className="login-wrapper">
+              <div className="card login-card" style={{ textAlign: 'center' }}>
+                <p style={{ margin: 0, color: 'var(--text-secondary)' }}>Carregando painel...</p>
+              </div>
             </div>
-          </div>
-        }
-      >
-        <AdminPanel onBackToForm={() => navigateTo('form')} />
-      </Suspense>
-    );
-  }
-
-  return <StudentForm onOpenAdmin={() => navigateTo('admin')} />;
+          }
+        >
+          <AdminPanel onBackToForm={() => navigateTo('form')} />
+        </Suspense>
+      ) : (
+        <StudentForm onOpenAdmin={() => navigateTo('admin')} />
+      )}
+    </AppErrorBoundary>
+  );
 }

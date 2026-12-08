@@ -113,6 +113,12 @@ export default function StudentForm() {
     };
   }, []);
 
+  // Atualiza título da aba conforme nome do evento salvo nas configurações
+  useEffect(() => {
+    const ev = siteSettings.eventName || APP_CONFIG.eventName;
+    if (ev) document.title = `Envio de Música — ${ev}`;
+  }, [siteSettings.eventName]);
+
   // Atualiza relógio a cada 15s para contagem regressiva e fechamento automático
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 15000);
@@ -426,14 +432,23 @@ export default function StudentForm() {
     setErrorMessage('');
   };
 
-  const deadlineSummary = useMemo(() => {
+  const deadlineInfo = useMemo(() => {
+    const buildInfo = (locName, dl) => {
+      const cd = formatCountdownBR(dl, nowMs);
+      if (!cd || cd.expired) return null;
+      const diffMs = new Date(dl).getTime() - nowMs;
+      const isUrgent = diffMs > 0 && diffMs <= 24 * 60 * 60 * 1000;
+      return {
+        text: `${isUrgent ? 'Últimas horas! ' : ''}${locName}: prazo até ${formatDateBR(dl)} • faltam ${cd.text}`,
+        isUrgent,
+      };
+    };
+
     if (location) {
       const dl = getEffectiveDeadlineForLocation(siteSettings, location);
       if (dl) {
-        const cd = formatCountdownBR(dl, nowMs);
-        if (cd && !cd.expired) {
-          return `${location}: prazo até ${formatDateBR(dl)} • faltam ${cd.text}`;
-        }
+        const info = buildInfo(location, dl);
+        if (info) return info;
       }
     }
     const nextOpen = openLocations
@@ -441,12 +456,9 @@ export default function StudentForm() {
       .filter((x) => x.dl)
       .sort((a, b) => new Date(a.dl).getTime() - new Date(b.dl).getTime())[0];
     if (nextOpen) {
-      const cd = formatCountdownBR(nextOpen.dl, nowMs);
-      if (cd && !cd.expired) {
-        return `${nextOpen.loc}: prazo até ${formatDateBR(nextOpen.dl)} • faltam ${cd.text}`;
-      }
+      return buildInfo(nextOpen.loc, nextOpen.dl);
     }
-    return '';
+    return null;
   }, [location, siteSettings, nowMs, openLocations]);
 
   return (
@@ -470,10 +482,10 @@ export default function StudentForm() {
           <h1 className="hero-title">{siteSettings.eventName || APP_CONFIG.eventName}</h1>
           <p className="hero-subtitle">{siteSettings.eventSubtitle || APP_CONFIG.eventSubtitle}</p>
 
-          {deadlineSummary && !allClosed && (
-            <div className="deadline-pill">
+          {deadlineInfo && !allClosed && (
+            <div className={`deadline-pill ${deadlineInfo.isUrgent ? 'urgent' : ''}`}>
               <Clock3 size={14} />
-              <span>{deadlineSummary}</span>
+              <span>{deadlineInfo.text}</span>
             </div>
           )}
 

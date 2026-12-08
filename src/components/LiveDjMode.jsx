@@ -11,6 +11,7 @@ import {
   ListOrdered,
   Pause,
   Play,
+  Printer,
   Repeat,
   RotateCcw,
   Scissors,
@@ -19,6 +20,7 @@ import {
   Sliders,
   Square,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
   Wifi,
@@ -31,6 +33,8 @@ import {
   listOfflineCachedKeys
 } from '../services/musicService.js';
 import {
+  escapeHtml,
+  formatDateBR,
   formatDuration,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
@@ -876,6 +880,131 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
               Resetar A–Z
             </button>
           )}
+          {queueMode === 'ceremony' && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                title="Exportar a ordem personalizada do cerimonial (.json) para usar em outro computador"
+                onClick={() => {
+                  const roteiroLegivel = queue.map((s, idx) => ({
+                    ordem: idx + 1,
+                    formando: s.student_name || '',
+                    local: s.location || '',
+                    arquivo: s.download_filename || s.original_filename || '',
+                    inicio: normalizeStartTimeDisplay(s.start_time) || '00:00',
+                    duracao: normalizeDurationDisplay(s.duration_formatted) || '—'
+                  }));
+                  const payload = {
+                    version: 1,
+                    exportedAt: new Date().toISOString(),
+                    localSelecionado: selectedLocation === 'ALL' ? 'Todos' : selectedLocation,
+                    roteiroLegivel,
+                    customOrders
+                  };
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+                    type: 'application/json;charset=utf-8'
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `roteiro-cerimonial-${selectedLocation === 'ALL' ? 'todos' : selectedLocation.toLowerCase()}.json`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  setTimeout(() => URL.revokeObjectURL(url), 5000);
+                }}
+              >
+                <Download size={14} />
+                <span>Exportar</span>
+              </button>
+              <label
+                className="btn btn-secondary btn-sm"
+                style={{ cursor: 'pointer' }}
+                title="Importar um arquivo roteiro-cerimonial.json salvo anteriormente"
+              >
+                <Upload size={14} />
+                <span>Importar</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      try {
+                        const parsed = JSON.parse(String(reader.result || '{}'));
+                        const imported = parsed?.customOrders;
+                        if (!imported || typeof imported !== 'object') {
+                          setDjError('Arquivo de roteiro inválido.');
+                          return;
+                        }
+                        setCustomOrders((prev) => ({ ...prev, ...imported }));
+                        setDjError('');
+                      } catch {
+                        setDjError('Não foi possível ler o arquivo de roteiro JSON.');
+                      }
+                    };
+                    reader.readAsText(file);
+                  }}
+                />
+              </label>
+            </>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={queue.length === 0}
+            title="Imprimir ou salvar em PDF o roteiro na ordem exata exibida abaixo"
+            onClick={() => {
+              const scopeTitle = selectedLocation === 'ALL' ? 'Todos os locais' : selectedLocation;
+              const modeLabel =
+                queueMode === 'ceremony' ? 'Roteiro Cerimonial (ordem personalizada)' : 'Ordem Alfabética (A–Z)';
+              const rowsHtml = queue
+                .map((s, i) => {
+                  const startDisp = normalizeStartTimeDisplay(s.start_time) || '00:00';
+                  const durDisp = normalizeDurationDisplay(s.duration_formatted) || '—';
+                  return `<tr>
+                    <td style="text-align:center;font-weight:bold">${String(i + 1).padStart(2, '0')}</td>
+                    <td style="text-align:center">☐</td>
+                    <td><strong>${escapeHtml(s.student_name || '')}</strong></td>
+                    <td>${escapeHtml(s.location || '')}</td>
+                    <td>${escapeHtml(s.download_filename || s.original_filename || '')}</td>
+                    <td style="font-weight:bold">${escapeHtml(startDisp)}</td>
+                    <td>${escapeHtml(durDisp)}</td>
+                  </tr>`;
+                })
+                .join('');
+
+              const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8" />
+                <title>Roteiro do Cerimonial — ${escapeHtml(scopeTitle)}</title>
+                <style>
+                  body{font-family:Arial,sans-serif;padding:24px;color:#111}
+                  h1{font-size:18px;margin:0 0 4px}
+                  p{color:#555;font-size:12px;margin:0 0 14px}
+                  table{width:100%;border-collapse:collapse;font-size:12px}
+                  th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}
+                  th{background:#f3f4f6;text-transform:uppercase;font-size:11px}
+                </style></head><body>
+                <h1>Roteiro do Cerimonial — ${escapeHtml(scopeTitle)}</h1>
+                <p>${escapeHtml(modeLabel)} • ${queue.length} formandos • Gerado em ${escapeHtml(formatDateBR(new Date().toISOString()))}</p>
+                <table><thead><tr><th>#</th><th>OK</th><th>Formando</th><th>Local</th><th>Arquivo de Áudio</th><th>Início</th><th>Duração</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+                </body></html>`;
+              const win = window.open('', '_blank', 'width=980,height=720');
+              if (win) {
+                win.document.write(html);
+                win.document.close();
+                win.focus();
+                win.print();
+              }
+            }}
+          >
+            <Printer size={14} />
+            <span>Imprimir Roteiro</span>
+          </button>
         </div>
       </div>
 

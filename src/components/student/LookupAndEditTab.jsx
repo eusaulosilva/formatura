@@ -23,10 +23,13 @@ import {
 import { compressAudioFileForFastUpload, shouldAutoOptimizeAudio } from '../../utils/mp3Compressor.js';
 import {
   computeFileSha256,
+  extractEmbeddedAudioTitle,
   formatDateBR,
   formatDuration,
   formatPhoneBR,
+  getFileExtension,
   inspectAudioPlayability,
+  isGenericAudioFilename,
   isValidPhoneBR,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
@@ -149,7 +152,10 @@ export default function LookupAndEditTab({
     }
 
     setEditValidating(true);
-    const playability = await inspectAudioPlayability(file);
+    const [playability, embeddedTitle] = await Promise.all([
+      inspectAudioPlayability(file),
+      extractEmbeddedAudioTitle(file)
+    ]);
     setEditValidating(false);
 
     if (!playability.valid) {
@@ -164,7 +170,8 @@ export default function LookupAndEditTab({
     setEditAudioMeta({
       durationSeconds: playability.durationSeconds,
       durationFormatted: playability.durationFormatted,
-      canPreviewNatively: playability.canPreviewNatively !== false
+      canPreviewNatively: playability.canPreviewNatively !== false,
+      embeddedTitle: embeddedTitle || ''
     });
     setEditPreviewSec(0);
     setEditPreviewUrl(URL.createObjectURL(file));
@@ -236,11 +243,18 @@ export default function LookupAndEditTab({
             ? await editShaRef.current.promise
             : await computeFileSha256(fileToReplace).catch(() => '');
 
+        const ext = getFileExtension(editFile.name) || '.mp3';
+        const resolvedName =
+          editAudioMeta?.embeddedTitle && isGenericAudioFilename(editFile.name)
+            ? `${editAudioMeta.embeddedTitle}${ext}`
+            : editFile.name;
+
         updated = await replaceStudentSong({
           id: editTarget.id,
           protocol: editTarget.protocol,
           phone: editPhone,
           file: fileToReplace,
+          originalDisplayFilename: resolvedName,
           durationSeconds: editAudioMeta.durationSeconds,
           durationFormatted: editAudioMeta.durationFormatted,
           startTime: finalStart,

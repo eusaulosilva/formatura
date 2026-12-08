@@ -134,6 +134,11 @@ export default function AdminPanel() {
   }, []);
 
   useEffect(() => {
+    const ev = siteSettings.eventName || APP_CONFIG.eventName;
+    if (ev) document.title = `Painel Admin — ${ev}`;
+  }, [siteSettings.eventName]);
+
+  useEffect(() => {
     let active = true;
     restoreAdminSessionAndList()
       .then((res) => {
