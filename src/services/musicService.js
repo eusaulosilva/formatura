@@ -220,6 +220,10 @@ export async function getFormStatus() {
     return readDemoSettings();
   }
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return getCachedFormStatus();
+  }
+
   let data;
   try {
     const res = await fetch(APP_CONFIG.appsScriptUrl, { method: 'GET' });
@@ -880,6 +884,21 @@ export async function restoreAdminSessionAndList() {
   if (getServiceMode() === 'demo') {
     const data = await listSubmissions();
     return { token, ...data };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const snap = readOfflineSubmissionsSnapshot();
+    if (snap) {
+      return {
+        token,
+        submissions: snap.submissions,
+        driveFolderUrl: snap.driveFolderUrl || '',
+        sheetUrl: snap.sheetUrl || '',
+        settings: normalizeSettingsPayload(snap.settings || {}),
+        offlineFallback: true
+      };
+    }
+    return null;
   }
 
   try {
