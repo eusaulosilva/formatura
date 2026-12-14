@@ -523,6 +523,26 @@ export function formatDateBR(isoString) {
   }).format(date);
 }
 
+export function formatDeadlineWhatsApp(isoString) {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const year = date.getFullYear();
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${day}/${month}/${year}, às ${hours}h${minutes}`;
+}
+
+export function buildWhatsAppMessageHeader(eventTitle, location, subtitle) {
+  const upperEvent = String(eventTitle || 'Formatura').trim().toLocaleUpperCase('pt-BR');
+  const upperLoc = String(location || '').trim().toLocaleUpperCase('pt-BR');
+  const upperSub = String(subtitle || '').trim().toLocaleUpperCase('pt-BR');
+  const prefix = upperLoc ? `${upperEvent} – ${upperLoc}` : upperEvent;
+  return upperSub ? `${prefix} | ${upperSub}` : prefix;
+}
+
 export function buildWhatsAppLink(phone, message = '') {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return '#';
