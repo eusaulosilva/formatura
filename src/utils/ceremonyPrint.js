@@ -63,6 +63,54 @@ export function buildCeremonyPrintHtml({
   );
   const showLocationCol = distinctLocations.size > 1 || cleanScope.toLowerCase().includes('todos');
 
+  const colWidths = isCeremony
+    ? showLocationCol
+      ? {
+          num: '4.5%',
+          check: '4.5%',
+          student: '24%',
+          loc: '11%',
+          song: '21%',
+          start: '10%',
+          dur: '10%',
+          notes: '15%',
+          status: '14%',
+        }
+      : {
+          num: '5%',
+          check: '5%',
+          student: '28%',
+          loc: '11%',
+          song: '26%',
+          start: '10%',
+          dur: '10%',
+          notes: '16%',
+          status: '14%',
+        }
+    : showLocationCol
+      ? {
+          num: '4.5%',
+          check: '4.5%',
+          student: '26%',
+          loc: '11.5%',
+          song: '24%',
+          start: '10.5%',
+          dur: '10%',
+          notes: '15%',
+          status: '13.5%',
+        }
+      : {
+          num: '5%',
+          check: '5%',
+          student: '31%',
+          loc: '11%',
+          song: '29%',
+          start: '11%',
+          dur: '10%',
+          notes: '16%',
+          status: '14%',
+        };
+
   const totalCount = items.length;
   const countLabel = `${totalCount} ${totalCount === 1 ? 'formando(a)' : 'formandos'}`;
 
@@ -394,8 +442,8 @@ export function buildCeremonyPrintHtml({
       font-size: 9px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      padding: 8px 6px;
+      letter-spacing: 0.04em;
+      padding: 9px 7px;
       text-align: left;
       border-bottom: 2px solid #c8942e;
       white-space: nowrap;
@@ -415,7 +463,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .script-table td {
-      padding: 7px 6px;
+      padding: 7px 7px;
       border-bottom: 1px solid #e2e8f0;
       vertical-align: middle;
     }
@@ -425,7 +473,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-num {
-      width: 32px;
+      width: ${colWidths.num};
       text-align: center;
     }
 
@@ -446,7 +494,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-check {
-      width: 28px;
+      width: ${colWidths.check};
       text-align: center;
     }
 
@@ -461,7 +509,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-student {
-      width: ${showLocationCol ? '26%' : '31%'};
+      width: ${colWidths.student};
     }
 
     .student-name {
@@ -496,7 +544,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-loc {
-      width: 70px;
+      width: ${colWidths.loc};
       white-space: nowrap;
     }
 
@@ -515,7 +563,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-song {
-      width: ${showLocationCol ? '23%' : '28%'};
+      width: ${colWidths.song};
     }
 
     .song-title {
@@ -533,7 +581,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-start {
-      width: 68px;
+      width: ${colWidths.start};
       text-align: center;
       white-space: nowrap;
     }
@@ -562,7 +610,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-dur {
-      width: 50px;
+      width: ${colWidths.dur};
       text-align: center;
       font-size: 10.5px;
       color: #475569;
@@ -571,7 +619,8 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-notes {
-      width: ${showLocationCol ? '14%' : '18%'};
+      width: ${colWidths.notes};
+      padding-left: 10px !important;
     }
 
     .note-line {
@@ -581,7 +630,7 @@ export function buildCeremonyPrintHtml({
     }
 
     .col-status {
-      width: 78px;
+      width: ${colWidths.status};
       text-align: center;
       white-space: nowrap;
     }
@@ -675,7 +724,7 @@ export function buildCeremonyPrintHtml({
       }
 
       table.script-table {
-        min-width: 540px;
+        min-width: 640px;
       }
     }
 
