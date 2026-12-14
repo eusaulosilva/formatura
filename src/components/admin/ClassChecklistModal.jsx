@@ -145,13 +145,13 @@ export default function ClassChecklistModal({
     const missingCount = matchResult.missing.length;
     const namesBlock = matchResult.missing.map((n, idx) => `${idx + 1}. ${n}`).join('\n');
     return (
-      `⏰ ${buildWhatsAppMessageHeader(eventTitle, selectedLoc, 'Músicas Pendentes')}\n\n` +
+      `⏰ *${buildWhatsAppMessageHeader(eventTitle, selectedLoc, 'Músicas Pendentes')}*\n\n` +
       `Olá, formandos!👋☺️\n\n` +
-      `Ainda ${missingCount === 1 ? 'falta 1 formando(a) enviar' : `faltam ${missingCount} formandos enviarem`} a música que será tocada durante a entrada na cerimônia de colação de grau:\n\n` +
+      `Ainda ${missingCount === 1 ? 'falta *1 formando(a)* enviar' : `faltam *${missingCount} formandos* enviarem`} a música que será tocada durante a entrada na cerimônia de colação de grau:\n\n` +
       `${namesBlock}\n\n` +
-      `📅 Prazo para envio: até ${deadlineStr}.\n\n` +
-      `🎵 Como enviar: vocês podem enviar a música já cortada ou completa, indicando no formulário o minuto exato em que desejam que ela comece a tocar.\n\n` +
-      `🔗 Link para envio:\n${baseUrl}\n\n` +
+      `📅 *Prazo para envio:* até *${deadlineStr}*.\n\n` +
+      `🎵 *Como enviar:* vocês podem enviar a música *já cortada* ou *completa*, indicando no formulário o minuto exato em que desejam que ela comece a tocar.\n\n` +
+      `🔗 *Link para envio:*\n${baseUrl}\n\n` +
       `Pedimos que todos realizem o envio dentro do prazo para que possamos organizar as entradas com antecedência. 🎶☺️`
     );
   };
