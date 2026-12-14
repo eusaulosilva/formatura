@@ -16,6 +16,7 @@ import {
 import {
   buildProtocolCode,
   buildWhatsAppLink,
+  buildWhatsAppMessageHeader,
   formatDatePartsBR,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
@@ -33,6 +34,7 @@ function getInitials(name) {
 
 export default function SubmissionsTable({
   items,
+  eventName = 'Formatura',
   playingId,
   audioLoadingId,
   togglingReviewId,
@@ -74,12 +76,17 @@ export default function SubmissionsTable({
               const isLoadingAudio = audioLoadingId === item.id;
               const isDuplicate = duplicateIds.has(item.id);
               const studentName = item.student_name || item.studentName || '';
+              const firstName = studentName.split(' ')[0] || 'formando(a)';
               const songDisplay =
                 item.download_filename || item.original_filename || item.songTitle || 'Áudio enviado';
               const protocol = item.protocol || buildProtocolCode(item.id);
               const startDisp = normalizeStartTimeDisplay(item.start_time || item.startTime);
               const durDisp = normalizeDurationDisplay(item.duration_formatted || item.durationFormatted);
               const dateParts = formatDatePartsBR(item.created_at || item.submittedAt || item.createdAt);
+              const quickWhatsAppMsg =
+                `🎓 *${buildWhatsAppMessageHeader(eventName, item.location, 'Música de Entrada')}*\n\n` +
+                `Olá, ${firstName}!👋☺️\n\n` +
+                `Aqui é da organização da cerimônia de colação de grau (protocolo *${protocol}*). Estamos entrando em contato sobre a sua música de entrada:`;
 
               return (
                 <tr key={item.id} className={isPlaying ? 'row-playing' : ''}>
@@ -107,10 +114,7 @@ export default function SubmissionsTable({
 
                   <td>
                     <a
-                      href={buildWhatsAppLink(
-                        item.phone,
-                        `Olá ${studentName.split(' ')[0] || ''}! Sobre sua música de formatura: `
-                      )}
+                      href={buildWhatsAppLink(item.phone, quickWhatsAppMsg)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="phone-link"

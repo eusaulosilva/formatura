@@ -3,8 +3,10 @@ import { Check, CheckCircle2, Copy, MessageCircle } from 'lucide-react';
 import {
   buildProtocolCode,
   buildWhatsAppLink,
+  buildWhatsAppMessageHeader,
   copyTextToClipboard,
   formatDateBR,
+  formatDeadlineWhatsApp,
   normalizeStartTimeDisplay
 } from '../../utils/audioUtils.js';
 
@@ -18,14 +20,26 @@ export default function SubmissionReceipt({
 
   const protocol = buildProtocolCode(submittedRecord.id);
   const startDisplay = normalizeStartTimeDisplay(submittedRecord.start_time) || 'Do início';
+  const formLink = `${window.location.origin}${window.location.pathname}`;
+  const sentAt =
+    formatDeadlineWhatsApp(submittedRecord.created_at) ||
+    formatDateBR(submittedRecord.created_at);
   const receiptText = [
-    `Comprovante de Envio — ${eventName}`,
-    `Protocolo: ${protocol}`,
-    `Formando: ${submittedRecord.student_name}`,
-    `Local / Pasta: ${submittedRecord.location}`,
-    `Arquivo: ${submittedRecord.download_filename}`,
-    `Duração: ${submittedRecord.duration_formatted || '—'} | Início: ${startDisplay}`,
-    `Enviado em: ${formatDateBR(submittedRecord.created_at)}`
+    `🎓 *${buildWhatsAppMessageHeader(eventName, submittedRecord.location, 'Comprovante de Envio')}*`,
+    '',
+    `✅ Sua música para a cerimônia de colação de grau foi recebida com sucesso!`,
+    '',
+    `🔍 *Protocolo:* ${protocol}`,
+    `👤 *Formando(a):* ${submittedRecord.student_name}`,
+    `📍 *Local / Turma:* ${submittedRecord.location}`,
+    `🎵 *Arquivo:* ${submittedRecord.download_filename}`,
+    `⏱️ *Duração:* ${submittedRecord.duration_formatted || '—'} | *Início:* ${startDisplay}`,
+    `📅 *Enviado em:* ${sentAt}`,
+    '',
+    `🔗 *Link para consultar ou ajustar o início:*`,
+    formLink,
+    '',
+    `Guarde o *número do protocolo* para acompanhar o status ou ajustar o tempo de início até o encerramento do prazo. 🎶☺️`
   ].join('\n');
 
   async function handleCopyReceipt() {
@@ -86,10 +100,7 @@ export default function SubmissionReceipt({
         </button>
         {targetPhone && (
           <a
-            href={buildWhatsAppLink(
-              targetPhone,
-              `${receiptText}\nLink para consultar: ${window.location.origin}`
-            )}
+            href={buildWhatsAppLink(targetPhone, receiptText)}
             target="_blank"
             rel="noopener noreferrer"
             className="btn btn-whatsapp"

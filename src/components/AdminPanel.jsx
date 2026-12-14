@@ -847,6 +847,7 @@ export default function AdminPanel() {
 
         <SubmissionsTable
           items={filteredSubmissions}
+          eventName={siteSettings.eventName}
           playingId={playingId}
           audioLoadingId={audioLoadingId}
           togglingReviewId={togglingReviewId}
