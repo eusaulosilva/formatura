@@ -33,13 +33,12 @@ import {
   listOfflineCachedKeys
 } from '../services/musicService.js';
 import {
-  escapeHtml,
-  formatDateBR,
   formatDuration,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
   parseStartTimeInput
 } from '../utils/audioUtils.js';
+import { openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
 
 const DJ_CUSTOM_ORDER_KEY = 'formatura_dj_custom_order_v1';
 const DJ_PLAYED_IDS_KEY = 'formatura_dj_played_ids_v1';
@@ -54,7 +53,14 @@ function readJsonStorage(key, fallback) {
   }
 }
 
-export default function LiveDjMode({ submissions, allLocations, initialLocation, onClose }) {
+export default function LiveDjMode({
+  submissions,
+  allLocations,
+  initialLocation,
+  eventName = 'Formatura',
+  logoUrl = '',
+  onClose,
+}) {
   const [selectedLocation, setSelectedLocation] = useState(initialLocation || 'ALL');
   const [search, setSearch] = useState('');
   const [isOnline, setIsOnline] = useState(() =>
@@ -962,43 +968,19 @@ export default function LiveDjMode({ submissions, allLocations, initialLocation,
             onClick={() => {
               const scopeTitle = selectedLocation === 'ALL' ? 'Todos os locais' : selectedLocation;
               const modeLabel =
-                queueMode === 'ceremony' ? 'Roteiro Cerimonial (ordem personalizada)' : 'Ordem Alfabética (A–Z)';
-              const rowsHtml = queue
-                .map((s, i) => {
-                  const startDisp = normalizeStartTimeDisplay(s.start_time) || '00:00';
-                  const durDisp = normalizeDurationDisplay(s.duration_formatted) || '—';
-                  return `<tr>
-                    <td style="text-align:center;font-weight:bold">${String(i + 1).padStart(2, '0')}</td>
-                    <td style="text-align:center">☐</td>
-                    <td><strong>${escapeHtml(s.student_name || '')}</strong></td>
-                    <td>${escapeHtml(s.location || '')}</td>
-                    <td>${escapeHtml(s.download_filename || s.original_filename || '')}</td>
-                    <td style="font-weight:bold">${escapeHtml(startDisp)}</td>
-                    <td>${escapeHtml(durDisp)}</td>
-                  </tr>`;
-                })
-                .join('');
-
-              const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8" />
-                <title>Roteiro do Cerimonial — ${escapeHtml(scopeTitle)}</title>
-                <style>
-                  body{font-family:Arial,sans-serif;padding:24px;color:#111}
-                  h1{font-size:18px;margin:0 0 4px}
-                  p{color:#555;font-size:12px;margin:0 0 14px}
-                  table{width:100%;border-collapse:collapse;font-size:12px}
-                  th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}
-                  th{background:#f3f4f6;text-transform:uppercase;font-size:11px}
-                </style></head><body>
-                <h1>Roteiro do Cerimonial — ${escapeHtml(scopeTitle)}</h1>
-                <p>${escapeHtml(modeLabel)} • ${queue.length} formandos • Gerado em ${escapeHtml(formatDateBR(new Date().toISOString()))}</p>
-                <table><thead><tr><th>#</th><th>OK</th><th>Formando</th><th>Local</th><th>Arquivo de Áudio</th><th>Início</th><th>Duração</th></tr></thead><tbody>${rowsHtml}</tbody></table>
-                </body></html>`;
-              const win = window.open('', '_blank', 'width=980,height=720');
-              if (win) {
-                win.document.write(html);
-                win.document.close();
-                win.focus();
-                win.print();
+                queueMode === 'ceremony'
+                  ? 'Roteiro Cerimonial (ordem personalizada)'
+                  : 'Ordem Alfabética (A–Z)';
+              const opened = openCeremonyPrintWindow({
+                items: queue,
+                eventName,
+                logoUrl,
+                scopeTitle,
+                documentType: 'ceremony',
+                orderLabel: modeLabel,
+              });
+              if (!opened) {
+                setDjError('Permita pop-ups no navegador para abrir a visualização de impressão do roteiro.');
               }
             }}
           >

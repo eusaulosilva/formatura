@@ -36,11 +36,8 @@ import {
   updateSubmissionFile,
 } from '../services/musicService.js';
 import {
-  escapeHtml,
   formatBytes,
-  formatDateBR,
   generateSubmissionsCsv,
-  normalizeDurationDisplay,
   normalizeSongTitleForComparison,
   normalizeStartTimeDisplay,
   parseStartTimeInput,
@@ -49,6 +46,7 @@ import {
   slugify,
   stripFileExtension,
 } from '../utils/audioUtils.js';
+import { openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
 import { decodeAudioBlob, trimAudioBufferToWavBlob } from '../utils/audioTrimmer.js';
 import AudioTrimmerModal from './AudioTrimmerModal.jsx';
 import LiveDjMode from './LiveDjMode.jsx';
@@ -506,36 +504,23 @@ export default function AdminPanel() {
   };
 
   const handlePrintList = () => {
-    const eventTitle = escapeHtml(siteSettings.eventName || APP_CONFIG.eventName);
-    const rowsHtml = filteredSubmissions
-      .map(
-        (s, idx) => `
-      <tr>
-        <td>${idx + 1}</td>
-        <td><strong>${escapeHtml(s.student_name || s.studentName || '')}</strong></td>
-        <td>${escapeHtml(s.location || '')}</td>
-        <td>${escapeHtml(s.download_filename || s.original_filename || s.songTitle || '')}</td>
-        <td>${escapeHtml(normalizeStartTimeDisplay(s.start_time || s.startTime))}</td>
-        <td>${escapeHtml(normalizeDurationDisplay(s.duration_formatted || s.durationFormatted) || '-')}</td>
-        <td>${s.reviewed ? 'Conferido' : 'Pendente'}</td>
-      </tr>`
-      )
-      .join('');
-
-    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8" /><title>Lista de Músicas — ${eventTitle}</title>
-      <style>body{font-family:Arial,sans-serif;padding:24px;color:#111}h1{font-size:18px;margin-bottom:4px}p{color:#555;font-size:12px;margin-top:0}
-      table{width:100%;border-collapse:collapse;margin-top:16px;font-size:12px}th,td{border:1px solid #ddd;padding:6px 8px;text-align:left}th{background:#f5f5f5}</style>
-      </head><body><h1>${eventTitle} — Lista de Músicas</h1><p>Gerado em ${escapeHtml(
-      formatDateBR(new Date().toISOString())
-    )} • ${filteredSubmissions.length} itens</p>
-      <table><thead><tr><th>#</th><th>Formando</th><th>Local</th><th>Música</th><th>Início</th><th>Duração</th><th>Status</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
-
-    const win = window.open('', '_blank', 'width=960,height=700');
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-      win.focus();
-      win.print();
+    const scopeTitle = locationFilter === 'all' ? 'Todos os locais' : locationFilter;
+    const orderLabel =
+      sortBy === 'ceremony'
+        ? 'Ordem do Cerimonial (Local + A–Z)'
+        : sortBy === 'name'
+          ? 'Ordem Alfabética (A–Z)'
+          : 'Mais Recentes Primeiro';
+    const opened = openCeremonyPrintWindow({
+      items: filteredSubmissions,
+      eventName: siteSettings.eventName || APP_CONFIG.eventName,
+      logoUrl: siteSettings.logoUrl || '',
+      scopeTitle,
+      documentType: sortBy === 'ceremony' ? 'ceremony' : 'admin-list',
+      orderLabel,
+    });
+    if (!opened) {
+      showToast('Permita pop-ups no navegador para abrir a visualização de impressão.');
     }
   };
 
@@ -622,6 +607,8 @@ export default function AdminPanel() {
         submissions={submissions}
         allLocations={availableLocations}
         initialLocation={locationFilter === 'all' ? 'ALL' : locationFilter}
+        eventName={siteSettings.eventName || APP_CONFIG.eventName}
+        logoUrl={siteSettings.logoUrl || ''}
         onClose={() => setShowDjMode(false)}
       />
     );
