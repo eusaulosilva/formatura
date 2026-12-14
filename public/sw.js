@@ -1,6 +1,6 @@
 // Service Worker seguro (Network-First com fallback offline apenas para arquivos estáticos do próprio app)
 // Nunca faz cache de requisições ao Google Apps Script, Google Drive ou domínios externos.
-const CACHE_NAME = 'formatura-shell-v1';
+const CACHE_NAME = 'formatura-shell-v2';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
