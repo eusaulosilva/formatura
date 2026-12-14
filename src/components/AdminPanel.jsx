@@ -935,6 +935,7 @@ export default function AdminPanel() {
         onClose={() => setShowChecklistModal(false)}
         locations={availableLocations}
         initialLocation={locationFilter === 'all' ? availableLocations[0] : locationFilter}
+        siteSettings={siteSettings}
         submissions={submissions}
         expectedStudentsMap={siteSettings.expectedStudents || {}}
         onSaveExpectedMap={handleSaveExpectedMap}

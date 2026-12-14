@@ -13,9 +13,10 @@ import {
 import {
   buildProtocolCode,
   buildWhatsAppLink,
+  buildWhatsAppMessageHeader,
   copyTextToClipboard,
   formatCountdownBR,
-  formatDateBR,
+  formatDeadlineWhatsApp,
   matchExpectedAndSubmissions,
   normalizeStartTimeDisplay,
 } from '../../utils/audioUtils.js';
@@ -57,7 +58,7 @@ export default function WhatsAppTemplatesModal({
   const eventTitle = siteSettings.eventName || 'Formatura';
   const loc = selectedLoc || locations[0] || '';
   const deadline = getEffectiveDeadlineForLocation(siteSettings, loc);
-  const deadlineStr = deadline ? formatDateBR(deadline) : 'o prazo combinado';
+  const deadlineStr = (deadline && formatDeadlineWhatsApp(deadline)) || 'o prazo combinado';
   const countdown = deadline ? formatCountdownBR(deadline) : null;
   const countdownHint = countdown && !countdown.expired ? ` (restam ${countdown.text})` : '';
 
@@ -93,12 +94,14 @@ export default function WhatsAppTemplatesModal({
         title: '1. Convite / Instruções de Envio',
         desc: 'Ideal para abrir o prazo no grupo da turma com todas as orientações.',
         defaultText:
-          `🎓 *${eventTitle} (${loc}) — Música de Entrada*\n\n` +
-          `Pessoal, já está aberto o envio oficial da música que vai tocar na sua entrada na colação de grau!\n\n` +
-          `📅 *Prazo:* até ${deadlineStr}${countdownHint}\n` +
-          `🎵 *Como enviar:* você pode mandar a música já cortada OU mandar inteira e escolher o minuto exato de início no formulário.\n` +
-          `🔍 *Dica:* depois de enviar, guarde seu protocolo — você pode consultar o status e ajustar o minuto antes do prazo.\n\n` +
-          `🔗 *Acesse aqui para enviar:*\n${formLink}`,
+          `🎓 ${buildWhatsAppMessageHeader(eventTitle, loc, 'Música de Entrada')}\n\n` +
+          `Olá, formandos!👋☺️\n\n` +
+          `Já está disponível o formulário oficial para o envio da música que será tocada durante a entrada de cada formando(a) na cerimônia de colação de grau.\n\n` +
+          `📅 Prazo para envio: até ${deadlineStr}.\n\n` +
+          `🎵 Como enviar: vocês podem enviar a música já cortada ou completa, indicando no formulário o minuto exato em que desejam que ela comece a tocar.\n\n` +
+          `🔍 Importante: após o envio, guardem o número do protocolo. Por meio dele, será possível consultar o status e realizar ajustes no tempo de início da música até o encerramento do prazo.\n\n` +
+          `🔗 Link para envio:\n${formLink}\n\n` +
+          `Pedimos que todos realizem o envio dentro do prazo para que possamos organizar as entradas com antecedência. 🎶☺️`,
       },
       {
         id: 'pending',
@@ -106,21 +109,30 @@ export default function WhatsAppTemplatesModal({
         desc: 'Lista automaticamente quem ainda falta enviar com base no Checklist da Turma.',
         defaultText:
           pendingNames.length > 0
-            ? `⏰ *Lembrete — Músicas Pendentes (${loc})*\n\n` +
-              `Pessoal, faltam *${pendingNames.length}* formandos enviarem a música até *${deadlineStr}*${countdownHint}:\n\n` +
+            ? `⏰ ${buildWhatsAppMessageHeader(eventTitle, loc, 'Músicas Pendentes')}\n\n` +
+              `Olá, formandos!👋☺️\n\n` +
+              `Ainda ${pendingNames.length === 1 ? 'falta 1 formando(a) enviar' : `faltam ${pendingNames.length} formandos enviarem`} a música que será tocada durante a entrada na cerimônia de colação de grau:\n\n` +
               pendingNames.map((n, i) => `${i + 1}. ${n}`).join('\n') +
-              `\n\n🔗 *Enviem pelo link oficial:*\n${formLink}`
-            : `✅ *Tudo certo em ${loc}!* Todos os formandos da lista oficial já enviaram suas músicas.`,
+              `\n\n📅 Prazo para envio: até ${deadlineStr}.\n\n` +
+              `🎵 Como enviar: vocês podem enviar a música já cortada ou completa, indicando no formulário o minuto exato em que desejam que ela comece a tocar.\n\n` +
+              `🔗 Link para envio:\n${formLink}\n\n` +
+              `Pedimos que todos realizem o envio dentro do prazo para que possamos organizar as entradas com antecedência. 🎶☺️`
+            : `✅ ${buildWhatsAppMessageHeader(eventTitle, loc, 'Música de Entrada')}\n\n` +
+              `Olá, formandos!👋☺️\n\n` +
+              `Tudo certo por aqui! Todos os formandos da lista oficial de ${loc} já enviaram suas músicas para a cerimônia de colação de grau. 🎶☺️`,
       },
       {
         id: 'last-hours',
         title: '3. Aviso de Últimas Horas (Urgente)',
         desc: 'Para disparar no último dia antes do fechamento automático.',
         defaultText:
-          `🚨 *ÚLTIMAS HORAS — Música da Formatura (${loc})*\n\n` +
-          `O formulário fecha automaticamente em *${deadlineStr}*${countdownHint}!\n` +
-          `Quem ainda não enviou a música — ou precisa ajustar o minuto inicial — acesse agora antes do encerramento:\n\n` +
-          `🔗 ${formLink}`,
+          `🚨 ${buildWhatsAppMessageHeader(eventTitle, loc, 'Últimas Horas para Envio')}\n\n` +
+          `Olá, formandos!👋☺️\n\n` +
+          `O formulário oficial para o envio da música de entrada na cerimônia de colação de grau será encerrado em breve.\n\n` +
+          `📅 Prazo final: até ${deadlineStr}${countdownHint}.\n\n` +
+          `🔍 Importante: quem ainda não enviou a música — ou precisa consultar o protocolo para ajustar o tempo de início — deve acessar o formulário antes do encerramento do prazo.\n\n` +
+          `🔗 Link para envio:\n${formLink}\n\n` +
+          `Pedimos que todos concluam o envio dentro do prazo para que possamos organizar as entradas com antecedência. 🎶☺️`,
       },
       {
         id: 'received-summary',
@@ -128,11 +140,20 @@ export default function WhatsAppTemplatesModal({
         desc: 'Mostra no grupo quem já está garantido (✅ conferida | ⏳ em análise).',
         defaultText:
           locSubmissions.length > 0
-            ? `📋 *Músicas Recebidas — ${eventTitle} (${loc})*\n\n` +
-              `Já recebemos *${locSubmissions.length}* músicas (✅ conferida | ⏳ aguardando conferência):\n\n` +
+            ? `📋 ${buildWhatsAppMessageHeader(eventTitle, loc, 'Músicas Recebidas')}\n\n` +
+              `Olá, formandos!👋☺️\n\n` +
+              `Já recebemos ${locSubmissions.length} ${locSubmissions.length === 1 ? 'música' : 'músicas'} para a cerimônia de colação de grau (✅ conferida | ⏳ aguardando conferência):\n\n` +
               receivedNames.join('\n') +
-              `\n\nSe o seu nome não está na lista, envie até *${deadlineStr}*:\n🔗 ${formLink}`
-            : `📋 Ainda não há músicas recebidas para *${loc}*. Envie pelo link:\n🔗 ${formLink}`,
+              `\n\n📅 Prazo para envio: até ${deadlineStr}.\n\n` +
+              `🔍 Importante: se o seu nome ainda não está na lista, realize o envio dentro do prazo. Quem já enviou pode usar o número do protocolo para consultar o status ou ajustar o tempo de início da música até o encerramento do prazo.\n\n` +
+              `🔗 Link para envio:\n${formLink}\n\n` +
+              `Agradecemos a colaboração de todos para organizarmos as entradas com antecedência. 🎶☺️`
+            : `📋 ${buildWhatsAppMessageHeader(eventTitle, loc, 'Músicas Recebidas')}\n\n` +
+              `Olá, formandos!👋☺️\n\n` +
+              `Ainda não recebemos músicas para ${loc}.\n\n` +
+              `📅 Prazo para envio: até ${deadlineStr}.\n\n` +
+              `🔗 Link para envio:\n${formLink}\n\n` +
+              `Pedimos que todos realizem o envio dentro do prazo para que possamos organizar as entradas com antecedência. 🎶☺️`,
       },
     ];
   }, [eventTitle, loc, deadlineStr, countdownHint, formLink, pendingNames, locSubmissions]);
@@ -145,23 +166,32 @@ export default function WhatsAppTemplatesModal({
 
     if (individualReason === 'duplicate') {
       return (
-        `Olá ${firstName}! Tudo bem?\n\n` +
-        `Aqui é da organização da *${eventTitle} (${loc})*. Notamos que a música que você enviou (protocolo *${proto}*) já foi escolhida por outra pessoa da mesma turma.\n\n` +
-        `Você prefere manter essa mesma música ou trocar por outra antes de *${deadlineStr}*? Se quiser trocar, basta acessar a aba *"Já enviei"* no link abaixo com seu protocolo:\n🔗 ${formLink}`
+        `🎓 ${buildWhatsAppMessageHeader(eventTitle, loc, 'Música de Entrada')}\n\n` +
+        `Olá, ${firstName}!👋☺️\n\n` +
+        `Aqui é da organização da cerimônia de colação de grau. Notamos que a música que você enviou (protocolo ${proto}) já foi escolhida por outro(a) formando(a) da mesma turma.\n\n` +
+        `Você prefere manter essa mesma música ou trocar por outra?\n\n` +
+        `📅 Prazo para ajustes: até ${deadlineStr}.\n\n` +
+        `🔍 Como alterar: acesse o link abaixo, entre na aba "Já enviei" e informe o número do seu protocolo.\n\n` +
+        `🔗 Link para acesso:\n${formLink}`
       );
     }
     if (individualReason === 'adjust') {
       return (
-        `Olá ${firstName}! Tudo bem?\n\n` +
-        `Aqui é da organização da *${eventTitle} (${loc})*. Estamos conferindo sua música (protocolo *${proto}*, início configurado em *${startDisp}*) e precisamos confirmar um detalhe com você antes do evento. Pode nos responder por aqui?`
+        `🎓 ${buildWhatsAppMessageHeader(eventTitle, loc, 'Música de Entrada')}\n\n` +
+        `Olá, ${firstName}!👋☺️\n\n` +
+        `Aqui é da organização da cerimônia de colação de grau. Estamos conferindo a música que você enviou e precisamos confirmar um detalhe com você antes do evento:\n\n` +
+        `🔍 Protocolo: ${proto}\n` +
+        `🎵 Ponto de início: ${startDisp}\n\n` +
+        `Você poderia nos responder por aqui para alinharmos esse detalhe? 🎶☺️`
       );
     }
     return (
-      `Olá ${firstName}! Tudo bem?\n\n` +
-      `Passando para confirmar que sua música da *${eventTitle} (${loc})* foi recebida e *conferida* pela organização ✅\n` +
-      `• Protocolo: *${proto}*\n` +
-      `• Ponto de início: *${startDisp}*\n\n` +
-      `Está tudo pronto para a sua entrada!`
+      `🎓 ${buildWhatsAppMessageHeader(eventTitle, loc, 'Música Confirmada')}\n\n` +
+      `Olá, ${firstName}!👋☺️\n\n` +
+      `Passando para confirmar que a sua música para a cerimônia de colação de grau foi recebida e conferida pela organização. ✅\n\n` +
+      `🔍 Protocolo: ${proto}\n` +
+      `🎵 Ponto de início: ${startDisp}\n\n` +
+      `Está tudo pronto para a sua entrada! 🎶☺️`
     );
   }, [selectedStudent, individualReason, eventTitle, loc, deadlineStr, formLink]);
 
