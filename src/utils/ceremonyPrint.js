@@ -67,25 +67,23 @@ export function buildCeremonyPrintHtml({
   const colWidths = isCeremony
     ? showLocationCol
       ? {
-          num: '4.5%',
-          check: '4.5%',
-          student: '24%',
-          loc: '11%',
-          song: '21%',
-          start: '10%',
+          num: '5%',
+          check: '5%',
+          student: '31%',
+          loc: '12%',
+          song: '26%',
+          start: '11%',
           dur: '10%',
-          notes: '15%',
           status: '14%',
         }
       : {
-          num: '5%',
-          check: '5%',
-          student: '28%',
-          loc: '11%',
-          song: '26%',
-          start: '10%',
+          num: '5.5%',
+          check: '5.5%',
+          student: '36%',
+          loc: '12%',
+          song: '32%',
+          start: '11%',
           dur: '10%',
-          notes: '16%',
           status: '14%',
         }
     : showLocationCol
@@ -97,7 +95,6 @@ export function buildCeremonyPrintHtml({
           song: '24%',
           start: '10.5%',
           dur: '10%',
-          notes: '15%',
           status: '13.5%',
         }
       : {
@@ -108,7 +105,6 @@ export function buildCeremonyPrintHtml({
           song: '29%',
           start: '11%',
           dur: '10%',
-          notes: '16%',
           status: '14%',
         };
 
@@ -179,7 +175,7 @@ export function buildCeremonyPrintHtml({
           <td class="col-dur">${escapeHtml(durDisp)}</td>
           ${
             isCeremony
-              ? `<td class="col-notes"><div class="note-line"></div></td>`
+              ? ''
               : `<td class="col-status">
                   <span class="status-pill ${isReviewed ? 'ok' : 'pending'}">
                     ${isReviewed ? '✓ Conferida' : 'Pendente'}
@@ -619,17 +615,6 @@ export function buildCeremonyPrintHtml({
       white-space: nowrap;
     }
 
-    .col-notes {
-      width: ${colWidths.notes};
-      padding-left: 10px !important;
-    }
-
-    .note-line {
-      border-bottom: 1px dotted #94a3b8;
-      height: 14px;
-      width: 100%;
-    }
-
     .col-status {
       width: ${colWidths.status};
       text-align: center;
@@ -815,13 +800,13 @@ export function buildCeremonyPrintHtml({
             <th class="col-song">Música / Áudio</th>
             <th class="col-start center">Início</th>
             <th class="col-dur center">Duração</th>
-            ${isCeremony ? '<th class="col-notes">Observações</th>' : '<th class="col-status center">Status</th>'}
+            ${isCeremony ? '' : '<th class="col-status center">Status</th>'}
           </tr>
         </thead>
         <tbody>
           ${
             rowsHtml ||
-            `<tr><td colspan="${(isCeremony ? 7 : 6) + (showLocationCol ? 1 : 0)}" class="empty-msg">Nenhum formando listado para este roteiro.</td></tr>`
+            `<tr><td colspan="${6 + (showLocationCol ? 1 : 0)}" class="empty-msg">Nenhum formando listado para este roteiro.</td></tr>`
           }
         </tbody>
       </table>
