@@ -45,6 +45,7 @@ import {
   sanitizeFilenameBase,
   sanitizeFolderName,
   slugify,
+  sortItemsByDjOrder,
   stripFileExtension,
 } from '../utils/audioUtils.js';
 import { buildCeremonyPrintHtml, openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
@@ -298,21 +299,44 @@ export default function AdminPanel() {
       );
     }
     if (sortBy === 'ceremony') {
-      return [...list].sort((a, b) => {
-        const locCmp = (a.location || '').localeCompare(b.location || '', 'pt-BR');
-        if (locCmp !== 0) return locCmp;
-        return (a.student_name || a.studentName || '').localeCompare(
-          b.student_name || b.studentName || '',
-          'pt-BR'
-        );
+      let localOrders = {};
+      try {
+        const raw = localStorage.getItem('formatura_dj_custom_order_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') localOrders = parsed;
+        }
+      } catch {
+        // ignora
+      }
+      const mergedOrders = {
+        ...(siteSettings.ceremonyOrders || {}),
+        ...localOrders,
+      };
+      const grouped = new Map();
+      list.forEach((item) => {
+        const loc = String(item.location || 'Geral').trim() || 'Geral';
+        if (!grouped.has(loc)) grouped.set(loc, []);
+        grouped.get(loc).push(item);
       });
+      const locKeys = Array.from(grouped.keys()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+      const result = [];
+      locKeys.forEach((loc) => {
+        const { sorted } = sortItemsByDjOrder(grouped.get(loc), {
+          locationKey: loc,
+          useCustomOrder: true,
+          customOrders: mergedOrders,
+        });
+        result.push(...sorted);
+      });
+      return result;
     }
     return [...list].sort(
       (a, b) =>
         new Date(b.created_at || b.submittedAt || b.createdAt || 0) -
         new Date(a.created_at || a.submittedAt || a.createdAt || 0)
     );
-  }, [submissions, searchQuery, locationFilter, reviewFilter, sortBy]);
+  }, [submissions, searchQuery, locationFilter, reviewFilter, sortBy, siteSettings.ceremonyOrders]);
 
   const handleTogglePlay = async (item) => {
     if (playingId === item.id) {
@@ -468,6 +492,17 @@ export default function AdminPanel() {
     };
   };
 
+  const getDjQueueModePref = () => {
+    try {
+      const raw = localStorage.getItem('formatura_dj_queue_mode_v1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed === 'ceremony' || parsed === 'alpha' ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
   const handleDownloadZip = async () => {
     if (!filteredSubmissions.length || downloadingZip) return;
     setDownloadingZip(true);
@@ -475,39 +510,50 @@ export default function AdminPanel() {
     try {
       const zip = new JSZip();
       const mergedOrders = getMergedCeremonyOrders();
+      const djModePref = getDjQueueModePref();
+      const hasAnySavedOrder = Object.values(mergedOrders).some(
+        (arr) => Array.isArray(arr) && arr.length > 0
+      );
+      // Espelha exatamente o modo da Mesa do DJ:
+      // • Se a Mesa do DJ estiver em "Roteiro Cerimonial" (ou Admin em "Ordem do Cerimonial",
+      //   ou ainda não houver preferência local mas existir roteiro salvo na nuvem): usa ordem personalizada.
+      // • Caso contrário (Mesa do DJ em "Ordem A–Z" ou sem ordem personalizada): sempre Ordem Alfabética A–Z.
+      const useCustomOrder =
+        sortBy === 'ceremony' ||
+        djModePref === 'ceremony' ||
+        (djModePref === null && hasAnySavedOrder);
 
-      // Agrupa por pasta/local e aplica a ordem personalizada do Roteiro Cerimonial (se existir)
+      // Agrupa por pasta/local (pastas em ordem alfabética)
       const byFolder = new Map();
       filteredSubmissions.forEach((item) => {
         const rawLoc = String(item.location || 'Geral').trim() || 'Geral';
         const folder = sanitizeFolderName(rawLoc);
         if (!byFolder.has(folder)) {
-          byFolder.set(folder, { rawLoc, items: [] });
+          byFolder.set(folder, { rawLoc, items: [], usedCustomOrder: false });
         }
         byFolder.get(folder).items.push(item);
       });
 
+      const sortedFolderEntries = Array.from(byFolder.entries()).sort(([a], [b]) =>
+        a.localeCompare(b, 'pt-BR')
+      );
+
       const orderedEntries = [];
-      for (const [folder, group] of byFolder.entries()) {
-        const scopeKey = group.rawLoc.toUpperCase();
-        const savedIds = Array.isArray(mergedOrders[scopeKey]) ? mergedOrders[scopeKey] : null;
-        if (savedIds && savedIds.length > 0) {
-          const idxMap = new Map();
-          savedIds.forEach((id, idx) => idxMap.set(id, idx));
-          group.items.sort((a, b) => {
-            const ia = idxMap.has(a.id) ? idxMap.get(a.id) : 999999;
-            const ib = idxMap.has(b.id) ? idxMap.get(b.id) : 999999;
-            if (ia !== ib) return ia - ib;
-            return (a.student_name || '').localeCompare(b.student_name || '', 'pt-BR');
-          });
-        }
-        group.items.forEach((item, localIdx) => {
+      for (const [folder, group] of sortedFolderEntries) {
+        const { sorted, usedCustomOrder } = sortItemsByDjOrder(group.items, {
+          locationKey: group.rawLoc,
+          useCustomOrder,
+          customOrders: mergedOrders,
+        });
+        group.items = sorted;
+        group.usedCustomOrder = usedCustomOrder;
+        sorted.forEach((item, localIdx) => {
           orderedEntries.push({
             folder,
             rawLoc: group.rawLoc,
             item,
             localIdx,
-            hasCustomOrder: Boolean(savedIds && savedIds.length > 0),
+            hasCustomOrder: usedCustomOrder,
           });
         });
       }
@@ -552,7 +598,7 @@ export default function AdminPanel() {
       zip.file('lista_formandos.csv', `\uFEFF${csv}`);
 
       const rootScopeTitle =
-        byFolder.size === 1 ? Array.from(byFolder.values())[0].rawLoc : 'Todos os locais';
+        sortedFolderEntries.length === 1 ? sortedFolderEntries[0][1].rawLoc : 'Todos os locais';
       const anyCustom = orderedEntries.some((e) => e.hasCustomOrder);
       zip.file(
         'roteiro_cerimonial.html',
@@ -564,16 +610,13 @@ export default function AdminPanel() {
           documentType: 'ceremony',
           orderLabel: anyCustom
             ? 'Roteiro Cerimonial (ordem personalizada)'
-            : 'Roteiro Cerimonial (backup para pen drive)',
+            : 'Ordem Alfabética (A–Z)',
           autoPrint: false,
         })
       );
 
-      if (byFolder.size > 1) {
-        for (const [folder, group] of byFolder.entries()) {
-          const scopeKey = group.rawLoc.toUpperCase();
-          const hasCustom =
-            Array.isArray(mergedOrders[scopeKey]) && mergedOrders[scopeKey].length > 0;
+      if (sortedFolderEntries.length > 1) {
+        for (const [folder, group] of sortedFolderEntries) {
           zip.file(
             `${folder}/roteiro_cerimonial.html`,
             buildCeremonyPrintHtml({
@@ -582,9 +625,9 @@ export default function AdminPanel() {
               logoUrl,
               scopeTitle: group.rawLoc,
               documentType: 'ceremony',
-              orderLabel: hasCustom
+              orderLabel: group.usedCustomOrder
                 ? 'Roteiro Cerimonial (ordem personalizada)'
-                : 'Ordem Alfabética / Lista da Turma',
+                : 'Ordem Alfabética (A–Z)',
               autoPrint: false,
             })
           );
@@ -595,7 +638,11 @@ export default function AdminPanel() {
       const content = await zip.generateAsync({ type: 'blob' });
       const eventSlug = slugify(eventName) || 'formatura';
       triggerFileDownload(content, `musicas-${eventSlug}.zip`);
-      showToast('ZIP de backup baixado com músicas, CSV e roteiro!');
+      showToast(
+        anyCustom
+          ? 'ZIP baixado na ordem do Roteiro Cerimonial (com CSV e roteiro)!'
+          : 'ZIP baixado em Ordem Alfabética A–Z (com CSV e roteiro)!'
+      );
     } catch (err) {
       showToast(err?.message || 'Erro ao gerar ZIP.');
     } finally {
