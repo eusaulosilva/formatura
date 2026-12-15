@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { Edit3, Loader2, Save, X } from 'lucide-react';
-import { stripFileExtension } from '../../utils/audioUtils.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Clock3, Edit3, Loader2, RotateCcw, Save, X } from 'lucide-react';
+import {
+  normalizeStartTimeDisplay,
+  parseStartTimeInput,
+  stripFileExtension,
+} from '../../utils/audioUtils.js';
 
 export default function EditSubmissionModal({
   submission,
@@ -11,6 +15,7 @@ export default function EditSubmissionModal({
 }) {
   const [newBaseName, setNewBaseName] = useState('');
   const [newLocation, setNewLocation] = useState('');
+  const [startTimeInput, setStartTimeInput] = useState('');
 
   useEffect(() => {
     if (!submission) return;
@@ -24,16 +29,29 @@ export default function EditSubmissionModal({
       )
     );
     setNewLocation(submission.location || locations[0] || '');
+    const normalizedStart = normalizeStartTimeDisplay(
+      submission.start_time || submission.startTime || ''
+    );
+    setStartTimeInput(normalizedStart && normalizedStart !== '00:00' ? normalizedStart : '');
   }, [submission, locations]);
+
+  const parsedStart = useMemo(() => {
+    const trimmed = startTimeInput.trim();
+    if (!trimmed || trimmed === '00:00' || trimmed === '0:00') {
+      return { valid: true, formatted: '' };
+    }
+    return parseStartTimeInput(trimmed);
+  }, [startTimeInput]);
 
   if (!submission) return null;
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!newBaseName.trim()) return;
+    if (!newBaseName.trim() || !parsedStart.valid) return;
     onSave(submission, {
       newBaseName: newBaseName.trim(),
       newLocation,
+      startTime: parsedStart.formatted || '',
     });
   };
 
@@ -86,11 +104,56 @@ export default function EditSubmissionModal({
             </select>
           </div>
 
+          <div className="field-group">
+            <label htmlFor="editStartTime" className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Clock3 size={14} />
+              <span>Ponto de início da música (MM:SS)</span>
+            </label>
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
+              <input
+                id="editStartTime"
+                type="text"
+                inputMode="numeric"
+                className="input-control"
+                placeholder="Ex.: 01:15 (vazio = do início)"
+                value={startTimeInput}
+                onChange={(e) => setStartTimeInput(e.target.value)}
+              />
+              {startTimeInput.trim() && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setStartTimeInput('')}
+                  title="Voltar para o início (00:00)"
+                  style={{ whiteSpace: 'nowrap' }}
+                >
+                  <RotateCcw size={13} />
+                  <span>00:00</span>
+                </button>
+              )}
+            </div>
+            {!parsedStart.valid ? (
+              <p className="field-hint" style={{ color: 'var(--danger)', marginTop: 4 }}>
+                Informe no formato MM:SS (ex.: 00:45 ou 01:20) ou deixe em branco para tocar do início.
+              </p>
+            ) : (
+              <p className="field-hint" style={{ marginTop: 4 }}>
+                {parsedStart.formatted
+                  ? `A música começará em ${parsedStart.formatted} no Modo DJ e no roteiro.`
+                  : 'Toca desde o início (00:00).'}
+              </p>
+            )}
+          </div>
+
           <div className="modal-footer-actions">
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Cancelar
             </button>
-            <button type="submit" className="btn btn-primary" disabled={saving || !newBaseName.trim()}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={saving || !newBaseName.trim() || !parsedStart.valid}
+            >
               {saving ? (
                 <>
                   <Loader2 size={15} className="spin" />

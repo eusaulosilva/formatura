@@ -27,6 +27,7 @@ import {
   listSubmissions,
   restoreAdminSessionAndList,
   saveAdminSettings,
+  saveCeremonyOrdersMap,
   saveExpectedStudentsMap,
   sendAdminTestEmail,
   setSubmissionsStatus,
@@ -46,7 +47,7 @@ import {
   slugify,
   stripFileExtension,
 } from '../utils/audioUtils.js';
-import { openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
+import { buildCeremonyPrintHtml, openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
 import { decodeAudioBlob, trimAudioBufferToWavBlob } from '../utils/audioTrimmer.js';
 import AudioTrimmerModal from './AudioTrimmerModal.jsx';
 import LiveDjMode from './LiveDjMode.jsx';
@@ -421,10 +422,14 @@ export default function AdminPanel() {
     }
   };
 
-  const handleSaveEdit = async (submission, { newBaseName, newLocation }) => {
+  const handleSaveEdit = async (submission, { newBaseName, newLocation, startTime }) => {
     setSavingEdit(true);
     try {
-      const updated = await updateSubmissionFile(submission, { newBaseName, newLocation });
+      const updated = await updateSubmissionFile(submission, {
+        newBaseName,
+        newLocation,
+        startTime,
+      });
       setSubmissions((prev) => prev.map((s) => (s.id === submission.id ? { ...s, ...updated } : s)));
       setEditingSubmission(null);
       showToast('Envio atualizado no Drive e na planilha.');
@@ -446,15 +451,70 @@ export default function AdminPanel() {
     }
   };
 
+  const getMergedCeremonyOrders = () => {
+    let localOrders = {};
+    try {
+      const raw = localStorage.getItem('formatura_dj_custom_order_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') localOrders = parsed;
+      }
+    } catch {
+      // ignora
+    }
+    return {
+      ...(siteSettings.ceremonyOrders || {}),
+      ...localOrders,
+    };
+  };
+
   const handleDownloadZip = async () => {
     if (!filteredSubmissions.length || downloadingZip) return;
     setDownloadingZip(true);
     setZipProgress('Iniciando...');
     try {
       const zip = new JSZip();
-      for (let i = 0; i < filteredSubmissions.length; i += 1) {
-        const item = filteredSubmissions[i];
-        setZipProgress(`${i + 1}/${filteredSubmissions.length}`);
+      const mergedOrders = getMergedCeremonyOrders();
+
+      // Agrupa por pasta/local e aplica a ordem personalizada do Roteiro Cerimonial (se existir)
+      const byFolder = new Map();
+      filteredSubmissions.forEach((item) => {
+        const rawLoc = String(item.location || 'Geral').trim() || 'Geral';
+        const folder = sanitizeFolderName(rawLoc);
+        if (!byFolder.has(folder)) {
+          byFolder.set(folder, { rawLoc, items: [] });
+        }
+        byFolder.get(folder).items.push(item);
+      });
+
+      const orderedEntries = [];
+      for (const [folder, group] of byFolder.entries()) {
+        const scopeKey = group.rawLoc.toUpperCase();
+        const savedIds = Array.isArray(mergedOrders[scopeKey]) ? mergedOrders[scopeKey] : null;
+        if (savedIds && savedIds.length > 0) {
+          const idxMap = new Map();
+          savedIds.forEach((id, idx) => idxMap.set(id, idx));
+          group.items.sort((a, b) => {
+            const ia = idxMap.has(a.id) ? idxMap.get(a.id) : 999999;
+            const ib = idxMap.has(b.id) ? idxMap.get(b.id) : 999999;
+            if (ia !== ib) return ia - ib;
+            return (a.student_name || '').localeCompare(b.student_name || '', 'pt-BR');
+          });
+        }
+        group.items.forEach((item, localIdx) => {
+          orderedEntries.push({
+            folder,
+            rawLoc: group.rawLoc,
+            item,
+            localIdx,
+            hasCustomOrder: Boolean(savedIds && savedIds.length > 0),
+          });
+        });
+      }
+
+      for (let i = 0; i < orderedEntries.length; i += 1) {
+        const { folder, item, localIdx } = orderedEntries[i];
+        setZipProgress(`${i + 1}/${orderedEntries.length}`);
         const blob = await downloadSubmissionBlob(item);
         let finalBlob = blob;
         let finalName =
@@ -477,18 +537,65 @@ export default function AdminPanel() {
           }
         }
 
-        const prefix = numberZipByOrder ? `${String(i + 1).padStart(2, '0')}_` : '';
-        const folder = sanitizeFolderName(item.location || 'Geral');
+        // Numeração reinicia em 01_ dentro de cada pasta/turma!
+        const prefix = numberZipByOrder ? `${String(localIdx + 1).padStart(2, '0')}_` : '';
         const safeName = sanitizeFilenameBase(stripFileExtension(finalName));
         const ext = finalName.includes('.') ? finalName.slice(finalName.lastIndexOf('.')) : '.mp3';
         zip.file(`${folder}/${prefix}${safeName}${ext}`, finalBlob);
       }
 
+      // Inclui planilha CSV + Roteiro Cerimonial HTML pronto para abrir/imprimir offline no pen drive
+      const orderedItemsFlat = orderedEntries.map((e) => e.item);
+      const eventName = siteSettings.eventName || APP_CONFIG.eventName;
+      const logoUrl = siteSettings.logoUrl || '';
+      const csv = generateSubmissionsCsv(orderedItemsFlat);
+      zip.file('lista_formandos.csv', `\uFEFF${csv}`);
+
+      const rootScopeTitle =
+        byFolder.size === 1 ? Array.from(byFolder.values())[0].rawLoc : 'Todos os locais';
+      const anyCustom = orderedEntries.some((e) => e.hasCustomOrder);
+      zip.file(
+        'roteiro_cerimonial.html',
+        buildCeremonyPrintHtml({
+          items: orderedItemsFlat,
+          eventName,
+          logoUrl,
+          scopeTitle: rootScopeTitle,
+          documentType: 'ceremony',
+          orderLabel: anyCustom
+            ? 'Roteiro Cerimonial (ordem personalizada)'
+            : 'Roteiro Cerimonial (backup para pen drive)',
+          autoPrint: false,
+        })
+      );
+
+      if (byFolder.size > 1) {
+        for (const [folder, group] of byFolder.entries()) {
+          const scopeKey = group.rawLoc.toUpperCase();
+          const hasCustom =
+            Array.isArray(mergedOrders[scopeKey]) && mergedOrders[scopeKey].length > 0;
+          zip.file(
+            `${folder}/roteiro_cerimonial.html`,
+            buildCeremonyPrintHtml({
+              items: group.items,
+              eventName,
+              logoUrl,
+              scopeTitle: group.rawLoc,
+              documentType: 'ceremony',
+              orderLabel: hasCustom
+                ? 'Roteiro Cerimonial (ordem personalizada)'
+                : 'Ordem Alfabética / Lista da Turma',
+              autoPrint: false,
+            })
+          );
+        }
+      }
+
       setZipProgress('Compactando...');
       const content = await zip.generateAsync({ type: 'blob' });
-      const eventSlug = slugify(siteSettings.eventName || APP_CONFIG.eventName) || 'formatura';
+      const eventSlug = slugify(eventName) || 'formatura';
       triggerFileDownload(content, `musicas-${eventSlug}.zip`);
-      showToast('ZIP baixado com sucesso!');
+      showToast('ZIP de backup baixado com músicas, CSV e roteiro!');
     } catch (err) {
       showToast(err?.message || 'Erro ao gerar ZIP.');
     } finally {
@@ -574,6 +681,18 @@ export default function AdminPanel() {
     }
   };
 
+  const handleSaveCeremonyOrders = async (nextOrdersMap) => {
+    const saved = await saveCeremonyOrdersMap(nextOrdersMap);
+    if (saved) {
+      setSiteSettings((prev) => ({
+        ...prev,
+        ...saved,
+        ceremonyOrders: saved.ceremonyOrders || nextOrdersMap,
+      }));
+    }
+    return saved;
+  };
+
   if (checkingSession) {
     return (
       <div className="page-wrapper">
@@ -609,6 +728,8 @@ export default function AdminPanel() {
         initialLocation={locationFilter === 'all' ? 'ALL' : locationFilter}
         eventName={siteSettings.eventName || APP_CONFIG.eventName}
         logoUrl={siteSettings.logoUrl || ''}
+        savedCeremonyOrders={siteSettings.ceremonyOrders || {}}
+        onSaveCeremonyOrders={handleSaveCeremonyOrders}
         onClose={() => setShowDjMode(false)}
       />
     );

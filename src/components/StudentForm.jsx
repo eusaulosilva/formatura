@@ -35,8 +35,10 @@ import {
   inspectAudioPlayability,
   isGenericAudioFilename,
   isValidPhoneBR,
+  matchLocationParam,
   normalizeDurationDisplay,
   parseStartTimeInput,
+  readRequestedLocationFromUrl,
   validateAudioFile,
 } from '../utils/audioUtils.js';
 import LocationSelector from './student/LocationSelector.jsx';
@@ -150,18 +152,28 @@ export default function StudentForm() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isSubmitting]);
 
+  const userPickedLocationRef = useRef(false);
   const allLocations = siteSettings.locations || APP_CONFIG.locations;
   const openLocations = useMemo(
     () => allLocations.filter((loc) => isLocationOpenAt(siteSettings, loc, nowMs)),
     [allLocations, siteSettings, nowMs]
   );
 
-  // Seleciona automaticamente quando só existe 1 local aberto
+  // Pré-seleciona automaticamente a turma vinda na URL (?local=Aroeiras) ou quando só existe 1 local aberto
   useEffect(() => {
+    if (userPickedLocationRef.current) return;
+    const requestedParam = readRequestedLocationFromUrl();
+    if (requestedParam) {
+      const matched = matchLocationParam(requestedParam, allLocations);
+      if (matched) {
+        setLocation((prev) => (prev === matched ? prev : matched));
+        return;
+      }
+    }
     if (!location && openLocations.length === 1) {
       setLocation(openLocations[0]);
     }
-  }, [location, openLocations]);
+  }, [location, allLocations, openLocations]);
 
   const allClosed = !statusLoading && openLocations.length === 0;
   const selectedLocationOpen = location ? isLocationOpenAt(siteSettings, location, nowMs) : false;
@@ -216,6 +228,7 @@ export default function StudentForm() {
   };
 
   const handleSelectLocation = (nextLocation) => {
+    userPickedLocationRef.current = true;
     setLocation(nextLocation);
     setErrorMessage('');
     setClassDuplicateInfo(null);

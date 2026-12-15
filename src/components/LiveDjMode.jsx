@@ -4,11 +4,14 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
+  Cloud,
+  CloudUpload,
   Download,
   Folder,
   GripVertical,
   HardDriveDownload,
   ListOrdered,
+  Loader2,
   Pause,
   Play,
   Printer,
@@ -18,6 +21,7 @@ import {
   SkipBack,
   SkipForward,
   Sliders,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -43,6 +47,7 @@ import { openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
 const DJ_CUSTOM_ORDER_KEY = 'formatura_dj_custom_order_v1';
 const DJ_PLAYED_IDS_KEY = 'formatura_dj_played_ids_v1';
 const DJ_QUEUE_MODE_KEY = 'formatura_dj_queue_mode_v1';
+const DJ_FADE_IN_KEY = 'formatura_dj_fade_in_v1';
 
 function readJsonStorage(key, fallback) {
   try {
@@ -59,6 +64,8 @@ export default function LiveDjMode({
   initialLocation,
   eventName = 'Formatura',
   logoUrl = '',
+  savedCeremonyOrders = {},
+  onSaveCeremonyOrders,
   onClose,
 }) {
   const [selectedLocation, setSelectedLocation] = useState(initialLocation || 'ALL');
@@ -71,9 +78,15 @@ export default function LiveDjMode({
   const [queueMode, setQueueMode] = useState(() =>
     readJsonStorage(DJ_QUEUE_MODE_KEY, 'alpha') === 'ceremony' ? 'ceremony' : 'alpha'
   );
-  // Mapa { [scopeKey]: [id1, id2, ...] }
-  const [customOrders, setCustomOrders] = useState(() => readJsonStorage(DJ_CUSTOM_ORDER_KEY, {}));
+  // Mapa { [scopeKey]: [id1, id2, ...] } — mescla nuvem (Planilha) com ajustes locais sem perder nada
+  const [customOrders, setCustomOrders] = useState(() => {
+    const local = readJsonStorage(DJ_CUSTOM_ORDER_KEY, {});
+    const cloud = savedCeremonyOrders && typeof savedCeremonyOrders === 'object' ? savedCeremonyOrders : {};
+    return { ...cloud, ...(local && typeof local === 'object' ? local : {}) };
+  });
   const [draggedId, setDraggedId] = useState(null);
+  const [savingCloudOrder, setSavingCloudOrder] = useState(false);
+  const [cloudOrderNotice, setCloudOrderNotice] = useState('');
 
   // Controle de cache offline permanente (IndexedDB + memória)
   const [preloading, setPreloading] = useState(false);
@@ -96,6 +109,9 @@ export default function LiveDjMode({
   const [volume, setVolume] = useState(1);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [autoVolumeEnabled, setAutoVolumeEnabled] = useState(true);
+  const [fadeInEnabled, setFadeInEnabled] = useState(() =>
+    readJsonStorage(DJ_FADE_IN_KEY, true) !== false
+  );
   const [playedIds, setPlayedIds] = useState(() => {
     const saved = readJsonStorage(DJ_PLAYED_IDS_KEY, []);
     return new Set(Array.isArray(saved) ? saved : []);
@@ -108,6 +124,34 @@ export default function LiveDjMode({
 
   // Web Audio API para nivelamento automático de volume (Compressor + Makeup Gain sem distorção)
   const audioGraphRef = useRef(null);
+
+  // Hidrata automaticamente qualquer turma salva na nuvem que ainda não exista no navegador local
+  useEffect(() => {
+    if (!savedCeremonyOrders || typeof savedCeremonyOrders !== 'object') return;
+    const cloudKeys = Object.keys(savedCeremonyOrders);
+    if (cloudKeys.length === 0) return;
+    setCustomOrders((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      cloudKeys.forEach((k) => {
+        if (!Array.isArray(next[k]) || next[k].length === 0) {
+          if (Array.isArray(savedCeremonyOrders[k]) && savedCeremonyOrders[k].length > 0) {
+            next[k] = savedCeremonyOrders[k];
+            changed = true;
+          }
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [savedCeremonyOrders]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DJ_FADE_IN_KEY, JSON.stringify(fadeInEnabled));
+    } catch {
+      // ignora
+    }
+  }, [fadeInEnabled]);
 
   // Carrega quais músicas já estão salvas permanentemente no IndexedDB ao abrir
   useEffect(() => {
@@ -333,6 +377,34 @@ export default function LiveDjMode({
     return parsed.valid ? parsed.seconds : 0;
   }
 
+  function runFadeIn(targetVolume, durationMs = 800) {
+    const audio = audioRef.current;
+    if (!audio) return;
+    cancelFade();
+    const goal = Math.max(0.05, Math.min(1, Number(targetVolume) || 1));
+    audio.volume = 0.02;
+    const startTs = performance.now();
+
+    function step(now) {
+      const elapsed = now - startTs;
+      const ratio = Math.min(1, elapsed / durationMs);
+      if (audio.paused) {
+        audio.volume = goal;
+        fadeFrameRef.current = null;
+        return;
+      }
+      audio.volume = Math.min(goal, 0.02 + (goal - 0.02) * ratio);
+      if (ratio < 1) {
+        fadeFrameRef.current = requestAnimationFrame(step);
+      } else {
+        audio.volume = goal;
+        fadeFrameRef.current = null;
+      }
+    }
+
+    fadeFrameRef.current = requestAnimationFrame(step);
+  }
+
   async function playSubmission(submission) {
     setDjError('');
     cancelFade();
@@ -372,13 +444,19 @@ export default function LiveDjMode({
         audio.load();
       });
 
-      if (startSec > 0 && Number.isFinite(audio.duration) && startSec < audio.duration) {
-        audio.currentTime = startSec;
+      const willStartMidSong = startSec > 0 && Number.isFinite(audio.duration) && startSec < audio.duration;
+      audio.currentTime = willStartMidSong ? startSec : 0;
+
+      if (fadeInEnabled && willStartMidSong) {
+        audio.volume = 0.02;
       } else {
-        audio.currentTime = 0;
+        audio.volume = volume;
       }
 
       await audio.play();
+      if (fadeInEnabled && willStartMidSong) {
+        runFadeIn(volume, 800);
+      }
       setIsPlaying(true);
       setPlayedIds((prev) => {
         const next = new Set(prev);
@@ -426,15 +504,29 @@ export default function LiveDjMode({
     if (!audio || !currentTrack) return;
     ensureAudioLevelerGraph();
     cancelFade();
-    audio.volume = volume;
-    audio.currentTime = getStartSeconds(currentTrack);
-    audio.play().catch(() => {});
+    const startSec = getStartSeconds(currentTrack);
+    audio.currentTime = startSec;
+    if (fadeInEnabled && startSec > 0) {
+      audio.volume = 0.02;
+    } else {
+      audio.volume = volume;
+    }
+    audio.play()
+      .then(() => {
+        if (fadeInEnabled && startSec > 0) {
+          runFadeIn(volume, 800);
+        }
+      })
+      .catch(() => {});
     setIsPlaying(true);
   }
 
-  function handleFadeOut(durationMs = 2500) {
+  function handleFadeOut(durationMs = 2500, onComplete = null) {
     const audio = audioRef.current;
-    if (!audio || audio.paused || isFading) return;
+    if (!audio || audio.paused || isFading) {
+      if (typeof onComplete === 'function') onComplete();
+      return;
+    }
     cancelFade();
     setIsFading(true);
 
@@ -454,6 +546,9 @@ export default function LiveDjMode({
         fadeFrameRef.current = null;
         setIsFading(false);
         setIsPlaying(false);
+        if (typeof onComplete === 'function') {
+          onComplete();
+        }
       }
     }
 
@@ -469,6 +564,17 @@ export default function LiveDjMode({
     const idx = queue.findIndex((item) => item.id === currentTrack.id);
     const nextItem = queue[(idx + 1) % queue.length];
     if (nextItem) playSubmission(nextItem);
+  }
+
+  function handleFadeToNext(durationMs = 1800) {
+    if (!nextUpTrack) return;
+    if (currentTrack && isPlaying && !isFading) {
+      handleFadeOut(durationMs, () => {
+        playSubmission(nextUpTrack);
+      });
+    } else {
+      playSubmission(nextUpTrack);
+    }
   }
 
   function handlePlayPrev() {
@@ -578,6 +684,45 @@ export default function LiveDjMode({
     return queue[(idx + 1) % queue.length] || null;
   }, [queue, currentTrack]);
 
+  const nextUpStartText = normalizeStartTimeDisplay(nextUpTrack?.start_time);
+
+  const hasAnyCustomOrder = useMemo(
+    () =>
+      Object.values(customOrders || {}).some(
+        (arr) => Array.isArray(arr) && arr.length > 0
+      ),
+    [customOrders]
+  );
+
+  const hasUnsavedCloudOrder = useMemo(() => {
+    const normalizeMap = (obj) => {
+      const out = {};
+      Object.keys(obj || {})
+        .sort()
+        .forEach((k) => {
+          if (Array.isArray(obj[k]) && obj[k].length > 0) out[k] = obj[k];
+        });
+      return JSON.stringify(out);
+    };
+    return normalizeMap(customOrders) !== normalizeMap(savedCeremonyOrders);
+  }, [customOrders, savedCeremonyOrders]);
+
+  async function handleSaveOrdersToCloud() {
+    if (typeof onSaveCeremonyOrders !== 'function' || savingCloudOrder) return;
+    setDjError('');
+    setCloudOrderNotice('');
+    setSavingCloudOrder(true);
+    try {
+      await onSaveCeremonyOrders(customOrders);
+      setCloudOrderNotice('Roteiro salvo na nuvem! Ele abrirá automaticamente em qualquer computador.');
+      setTimeout(() => setCloudOrderNotice(''), 4500);
+    } catch (err) {
+      setDjError(err?.message || 'Não foi possível salvar o roteiro na nuvem.');
+    } finally {
+      setSavingCloudOrder(false);
+    }
+  }
+
   return (
     <main className="admin-shell">
       <audio
@@ -667,6 +812,7 @@ export default function LiveDjMode({
       </header>
 
       {djError && <div className="alert alert-error">{djError}</div>}
+      {cloudOrderNotice && <div className="alert alert-success">{cloudOrderNotice}</div>}
 
       {/* DECK PRINCIPAL DE REPRODUÇÃO */}
       <section className="dj-deck">
@@ -692,12 +838,6 @@ export default function LiveDjMode({
                     </span>
                   </>
                 )}
-              </div>
-            )}
-            {nextUpTrack && nextUpTrack.id !== currentTrack?.id && (
-              <div className="dj-next-up-hint">
-                <span>Próximo na fila (→):</span>
-                <strong>{nextUpTrack.student_name}</strong>
               </div>
             )}
           </div>
@@ -742,6 +882,49 @@ export default function LiveDjMode({
           <span className="dj-time">{formatDuration(duration)}</span>
         </div>
 
+        {/* Destaque visual: A seguir / Próximo formando a entrar */}
+        {nextUpTrack && nextUpTrack.id !== currentTrack?.id && (
+          <div className="dj-up-next-card">
+            <div className="dj-up-next-info">
+              <span className="dj-up-next-kicker">A SEGUIR • PRÓXIMO A ENTRAR</span>
+              <span className="dj-up-next-name">{nextUpTrack.student_name}</span>
+              <div className="dj-up-next-meta">
+                <span>{nextUpTrack.location}</span>
+                <span>•</span>
+                <span>{nextUpStartText ? `Início em ${nextUpStartText}` : 'Do início (00:00)'}</span>
+                {cachedIds.has(nextUpTrack.id) && (
+                  <>
+                    <span>•</span>
+                    <span className="dj-ready-tag">💾 Offline</span>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="dj-up-next-actions">
+              {currentTrack && isPlaying && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={isFading}
+                  onClick={() => handleFadeToNext(1800)}
+                  title="Abaixa suavemente a música atual (1,8s) e já inicia o próximo formando"
+                >
+                  <SkipForward size={14} />
+                  <span>{isFading ? 'Transicionando...' : 'Fade + Próxima'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => playSubmission(nextUpTrack)}
+              >
+                <Play size={14} />
+                <span>Disparar agora</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Controles grandes para o DJ */}
         <div className="dj-controls">
           <button
@@ -762,6 +945,28 @@ export default function LiveDjMode({
           >
             <VolumeX size={16} />
             <span>{isFading ? 'Abaixando som...' : 'Fade Out Suave (2,5s)'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={!nextUpTrack || nextUpTrack.id === currentTrack?.id || isFading}
+            onClick={() => handleFadeToNext(1800)}
+            title="Abaixa suavemente a faixa atual e já inicia o próximo formando da fila"
+          >
+            <SkipForward size={16} />
+            <span>Fade + Próxima</span>
+          </button>
+
+          <button
+            type="button"
+            className={`btn ${fadeInEnabled ? 'btn-reviewed' : 'btn-secondary'}`}
+            aria-pressed={fadeInEnabled}
+            title="Sobe o volume suavemente em 0,8s quando a música começa no meio (ex.: 01:15)"
+            onClick={() => setFadeInEnabled((prev) => !prev)}
+          >
+            <Sparkles size={15} />
+            <span>{fadeInEnabled ? 'Fade-in: Ligado' : 'Fade-in: Off'}</span>
           </button>
 
           <button
@@ -877,6 +1082,24 @@ export default function LiveDjMode({
             <ListOrdered size={14} />
             <span>Roteiro Cerimonial</span>
           </button>
+          {queueMode === 'ceremony' && hasAnyCustomOrder && (
+            <span className={`dj-cloud-pill ${hasUnsavedCloudOrder ? 'dirty' : 'synced'}`}>
+              <Cloud size={12} />
+              <span>{hasUnsavedCloudOrder ? 'Não salvo na nuvem' : 'Salvo na nuvem ✓'}</span>
+            </span>
+          )}
+          {queueMode === 'ceremony' && typeof onSaveCeremonyOrders === 'function' && (
+            <button
+              type="button"
+              className={`btn btn-sm ${hasUnsavedCloudOrder ? 'btn-primary' : 'btn-secondary'}`}
+              disabled={savingCloudOrder || !isOnline || (!hasAnyCustomOrder && !hasUnsavedCloudOrder)}
+              onClick={handleSaveOrdersToCloud}
+              title="Salva a ordem do roteiro na Planilha Google para abrir igual em qualquer computador"
+            >
+              {savingCloudOrder ? <Loader2 size={14} className="spin" /> : <CloudUpload size={14} />}
+              <span>{savingCloudOrder ? 'Salvando...' : 'Salvar na Nuvem'}</span>
+            </button>
+          )}
           {queueMode === 'ceremony' && customOrders[scopeKey] && (
             <button
               type="button"

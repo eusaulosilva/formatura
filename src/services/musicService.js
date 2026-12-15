@@ -170,6 +170,8 @@ function normalizeSettingsPayload(raw = {}) {
     lastEmailError: String(raw.lastEmailError || '').trim(),
     expectedStudents:
       raw.expectedStudents && typeof raw.expectedStudents === 'object' ? raw.expectedStudents : {},
+    ceremonyOrders:
+      raw.ceremonyOrders && typeof raw.ceremonyOrders === 'object' ? raw.ceremonyOrders : {},
     loadedFromServer: Boolean(raw.loadedFromServer)
   };
 }
@@ -336,6 +338,29 @@ export async function saveExpectedStudentsMap(expectedStudents) {
     expectedStudents
   });
   return normalizeSettingsPayload(data.settings || { expectedStudents });
+}
+
+export async function saveCeremonyOrdersMap(ceremonyOrders) {
+  if (getServiceMode() === 'demo') {
+    return writeDemoSettings({ ceremonyOrders });
+  }
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  try {
+    const data = await callAppsScript({
+      action: 'save_ceremony_orders',
+      token,
+      ceremonyOrders
+    });
+    return normalizeSettingsPayload(data.settings || { ceremonyOrders });
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (msg.includes('save_ceremony_orders') || msg.includes('Ação desconhecida')) {
+      throw new Error(
+        'Atualize e reimplante o Code.gs no Google Apps Script para ativar o salvamento do roteiro na nuvem (sua ordem continua salva neste navegador).'
+      );
+    }
+    throw err;
+  }
 }
 
 export async function checkProtocolStatus(query) {
@@ -1095,12 +1120,14 @@ export async function downloadSubmissionBlob(submission) {
 
 export { clearAllOfflineAudioBlobs, listOfflineCachedKeys };
 
-export async function updateSubmissionFile(submission, { newBaseName, newLocation }) {
+export async function updateSubmissionFile(submission, { newBaseName, newLocation, startTime }) {
   const ext =
     getFileExtension(submission.download_filename) ||
     getFileExtension(submission.original_filename) ||
     '.mp3';
   const targetLocation = sanitizeFolderName(newLocation || submission.location);
+  const hasStartTime = startTime !== undefined && startTime !== null;
+  const cleanStart = hasStartTime ? String(startTime).trim().slice(0, 12) : undefined;
 
   if (getServiceMode() === 'demo') {
     const all = await demoGetAllRecords();
@@ -1118,6 +1145,9 @@ export async function updateSubmissionFile(submission, { newBaseName, newLocatio
 
     current.location = targetLocation;
     current.download_filename = updatedFilename;
+    if (hasStartTime) {
+      current.start_time = cleanStart === '00:00' ? '' : cleanStart;
+    }
     await demoPutRecord(current);
     const { blob, ...meta } = current;
     return meta;
@@ -1129,7 +1159,8 @@ export async function updateSubmissionFile(submission, { newBaseName, newLocatio
     token,
     id: submission.id,
     newBaseName: newBaseName.trim(),
-    newLocation: targetLocation
+    newLocation: targetLocation,
+    ...(hasStartTime ? { startTime: cleanStart === '00:00' ? '' : cleanStart } : {})
   });
   return data.submission;
 }
