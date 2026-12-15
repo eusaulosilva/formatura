@@ -1,4 +1,4 @@
-﻿/* ===========================
+/* ===========================
  * MODO MESA DE SOM / DJ AO VIVO
  * =========================== */
 .dj-deck {
@@ -403,5 +403,79 @@
 .dj-mini-order-btn:disabled {
   opacity: 0.32;
   cursor: not-allowed;
+}
+
+.dj-up-next-card {
+  margin-top: 14px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(230, 184, 92, 0.14), rgba(230, 184, 92, 0.04));
+  border: 1px solid rgba(230, 184, 92, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.dj-up-next-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dj-up-next-kicker {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+}
+
+.dj-up-next-name {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.dj-up-next-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+}
+
+.dj-up-next-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dj-cloud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.dj-cloud-pill.synced {
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  color: var(--success);
+}
+
+.dj-cloud-pill.dirty {
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: var(--warning);
 }
 

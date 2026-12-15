@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildLocationShareUrl,
   buildWhatsAppMessageHeader,
   copyTextToClipboard,
   formatDeadlineWhatsApp,
@@ -138,7 +139,7 @@ export default function ClassChecklistModal({
   };
 
   const buildChargeMessage = () => {
-    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const baseUrl = buildLocationShareUrl(selectedLoc);
     const eventTitle = siteSettings?.eventName || 'Formatura';
     const deadline = getEffectiveDeadlineForLocation(siteSettings, selectedLoc);
     const deadlineStr = (deadline && formatDeadlineWhatsApp(deadline)) || 'o prazo combinado';

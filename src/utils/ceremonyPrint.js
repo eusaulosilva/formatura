@@ -49,6 +49,7 @@ export function buildCeremonyPrintHtml({
   scopeTitle = 'Todos os locais',
   documentType = 'ceremony',
   orderLabel = 'Roteiro Cerimonial',
+  autoPrint = true,
 } = {}) {
   const isCeremony = documentType === 'ceremony';
   const cleanEvent = String(eventName || 'Formatura').trim();
@@ -851,7 +852,9 @@ export function buildCeremonyPrintHtml({
     }
   </main>
 
-  <script>
+  ${
+    autoPrint
+      ? `<script>
     (function () {
       var printed = false;
       function triggerPrint() {
@@ -869,7 +872,9 @@ export function buildCeremonyPrintHtml({
         window.addEventListener('load', function () { setTimeout(triggerPrint, 250); });
       }
     })();
-  </script>
+  </script>`
+      : ''
+  }
 </body>
 </html>`;
 }

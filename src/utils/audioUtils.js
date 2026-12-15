@@ -552,6 +552,50 @@ export function buildWhatsAppLink(phone, message = '') {
   return cleanMsg ? `${base}?text=${encodeURIComponent(cleanMsg)}` : base;
 }
 
+export function buildLocationShareUrl(locationName = '') {
+  const base = `${window.location.origin}${window.location.pathname}`;
+  const clean = String(locationName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (!clean) return base;
+  return `${base}?local=${encodeURIComponent(clean)}`;
+}
+
+export function readRequestedLocationFromUrl() {
+  if (typeof window === 'undefined') return '';
+  try {
+    const searchParams = new URLSearchParams(window.location.search || '');
+    const fromSearch = searchParams.get('local') || searchParams.get('turma') || '';
+    if (fromSearch.trim()) return fromSearch.trim();
+
+    const hash = String(window.location.hash || '');
+    const qIdx = hash.indexOf('?');
+    if (qIdx !== -1) {
+      const hashParams = new URLSearchParams(hash.slice(qIdx + 1));
+      const fromHash = hashParams.get('local') || hashParams.get('turma') || '';
+      if (fromHash.trim()) return fromHash.trim();
+    }
+  } catch {
+    // ignora
+  }
+  return '';
+}
+
+export function matchLocationParam(rawParam, locations = []) {
+  const normalizeLoc = (val) =>
+    String(val || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  const target = normalizeLoc(rawParam);
+  if (!target || !Array.isArray(locations)) return '';
+  return locations.find((loc) => normalizeLoc(loc) === target) || '';
+}
+
 export function normalizeNameForComparison(name) {
   return String(name || '')
     .toLowerCase()

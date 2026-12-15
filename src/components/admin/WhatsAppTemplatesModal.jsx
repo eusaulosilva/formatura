@@ -4,13 +4,17 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
+  Link2,
   MessageCircle,
+  QrCode,
   RotateCcw,
   Send,
   User,
   X,
 } from 'lucide-react';
 import {
+  buildLocationShareUrl,
   buildProtocolCode,
   buildWhatsAppLink,
   buildWhatsAppMessageHeader,
@@ -19,7 +23,9 @@ import {
   formatDeadlineWhatsApp,
   matchExpectedAndSubmissions,
   normalizeStartTimeDisplay,
+  slugify,
 } from '../../utils/audioUtils.js';
+import { buildQrSvgDataUrl } from '../../utils/qrCodeSvg.js';
 import { getEffectiveDeadlineForLocation } from '../../services/musicService.js';
 
 function buildWhatsAppShareUrl(text) {
@@ -54,9 +60,16 @@ export default function WhatsAppTemplatesModal({
     setExpandedId((cur) => (cur === id ? '' : id));
   };
 
-  const formLink = `${window.location.origin}${window.location.pathname}`;
   const eventTitle = siteSettings.eventName || 'Formatura';
   const loc = selectedLoc || locations[0] || '';
+  const formLink = buildLocationShareUrl(loc);
+  const qrDataUrl = useMemo(() => {
+    try {
+      return buildQrSvgDataUrl(formLink);
+    } catch {
+      return '';
+    }
+  }, [formLink]);
   const deadline = getEffectiveDeadlineForLocation(siteSettings, loc);
   const deadlineStr = (deadline && formatDeadlineWhatsApp(deadline)) || 'o prazo combinado';
   const countdown = deadline ? formatCountdownBR(deadline) : null;
@@ -214,15 +227,78 @@ export default function WhatsAppTemplatesModal({
     });
   };
 
-  const handleCopy = async (id, text) => {
+  const handleCopy = async (id, text, toastMsg = 'Mensagem copiada! Cole no WhatsApp.') => {
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedId(id);
       setTimeout(() => setCopiedId((cur) => (cur === id ? '' : cur)), 2200);
-      showToast('Mensagem copiada! Cole no WhatsApp.');
+      showToast(toastMsg);
     } else {
       showToast('Não foi possível copiar automaticamente.');
     }
+  };
+
+  const handleDownloadQrPng = () => {
+    if (!qrDataUrl) return;
+    const img = new Image();
+    img.onload = () => {
+      const width = 680;
+      const height = 820;
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // Cartão limpo para compartilhar ou imprimir
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, width, height);
+
+      // Faixa dourada superior
+      ctx.fillStyle = '#d4a243';
+      ctx.fillRect(0, 0, width, 10);
+
+      // Título
+      ctx.fillStyle = '#f6d37e';
+      ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(eventTitle || 'Formatura').toUpperCase(), width / 2, 62);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
+      ctx.fillText(loc ? `TURMA: ${loc.toUpperCase()}` : 'MÚSICA DE ENTRADA', width / 2, 104);
+
+      // Moldura branca do QR
+      const qrSize = 500;
+      const qrX = (width - qrSize) / 2;
+      const qrY = 136;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(qrX - 18, qrY - 18, qrSize + 36, qrSize + 36);
+      ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
+
+      // Rodapé com instrução e link
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '600 22px system-ui, -apple-system, sans-serif';
+      ctx.fillText('Aponte a câmera para enviar sua música de entrada', width / 2, 704);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '18px ui-monospace, monospace';
+      ctx.fillText(formLink, width / 2, 748, width - 64);
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `qrcode-${slugify(eventTitle || 'formatura')}-${slugify(loc || 'turma')}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast('QR Code baixado em PNG!');
+      }, 'image/png');
+    };
+    img.src = qrDataUrl;
   };
 
   if (!isOpen) return null;
@@ -262,6 +338,66 @@ export default function WhatsAppTemplatesModal({
         </div>
 
         <div className="templates-stack">
+          {/* Cartão de Link Direto + QR Code exclusivo da turma selecionada */}
+          {loc && qrDataUrl && (
+            <div className="template-card template-card-qr">
+              <button
+                type="button"
+                className="template-accordion-trigger"
+                aria-expanded={expandedId === 'qr-link'}
+                onClick={() => toggleExpand('qr-link')}
+              >
+                <div>
+                  <strong>
+                    <QrCode size={14} />
+                    Link Direto & QR Code ({loc})
+                  </strong>
+                  <p>Abre o formulário já com "{loc}" selecionado — evita envio na turma errada.</p>
+                </div>
+                <span className="template-chevron" aria-hidden="true">
+                  {expandedId === 'qr-link' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                </span>
+              </button>
+
+              {expandedId === 'qr-link' && (
+                <div className="template-accordion-body">
+                  <div className="qr-panel-layout">
+                    <div className="qr-preview-frame">
+                      <img src={qrDataUrl} alt={`QR Code de envio para ${loc}`} />
+                    </div>
+                    <div className="qr-panel-meta">
+                      <div className="qr-link-box">{formLink}</div>
+                      <p className="qr-panel-hint">
+                        Todas as mensagens abaixo já usam este link direto. Você também pode baixar
+                        o QR Code em PNG para projetar ou enviar nos grupos.
+                      </p>
+                      <div className="template-card-actions" style={{ justifyContent: 'flex-start' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            handleCopy('qr-link', formLink, `Link direto de ${loc} copiado!`)
+                          }
+                        >
+                          {copiedId === 'qr-link' ? <Check size={13} /> : <Link2 size={13} />}
+                          <span>{copiedId === 'qr-link' ? 'Link copiado!' : 'Copiar link'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={handleDownloadQrPng}
+                        >
+                          <Download size={13} />
+                          <span>Baixar QR (.PNG)</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {templates.map((tpl) => {
             const text = getTemplateText(tpl);
             const isModified = customTexts[`${loc}::${tpl.id}`] !== undefined;
