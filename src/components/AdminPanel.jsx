@@ -49,6 +49,7 @@ import {
   stripFileExtension,
 } from '../utils/audioUtils.js';
 import { buildCeremonyPrintHtml, openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
+import { buildCeremonyPdfBytes, downloadCeremonyPdf } from '../utils/ceremonyPdf.js';
 import { decodeAudioBlob, trimAudioBufferToWavBlob } from '../utils/audioTrimmer.js';
 import AudioTrimmerModal from './AudioTrimmerModal.jsx';
 import LiveDjMode from './LiveDjMode.jsx';
@@ -600,6 +601,9 @@ export default function AdminPanel() {
       const rootScopeTitle =
         sortedFolderEntries.length === 1 ? sortedFolderEntries[0][1].rawLoc : 'Todos os locais';
       const anyCustom = orderedEntries.some((e) => e.hasCustomOrder);
+      const rootOrderLabel = anyCustom
+        ? 'Roteiro Cerimonial (ordem personalizada)'
+        : 'Ordem Alfabética (A–Z)';
       zip.file(
         'roteiro_cerimonial.html',
         buildCeremonyPrintHtml({
@@ -608,15 +612,26 @@ export default function AdminPanel() {
           logoUrl,
           scopeTitle: rootScopeTitle,
           documentType: 'ceremony',
-          orderLabel: anyCustom
-            ? 'Roteiro Cerimonial (ordem personalizada)'
-            : 'Ordem Alfabética (A–Z)',
+          orderLabel: rootOrderLabel,
           autoPrint: false,
+        })
+      );
+      zip.file(
+        'roteiro_cerimonial.pdf',
+        buildCeremonyPdfBytes({
+          items: orderedItemsFlat,
+          eventName,
+          scopeTitle: rootScopeTitle,
+          documentType: 'ceremony',
+          orderLabel: rootOrderLabel,
         })
       );
 
       if (sortedFolderEntries.length > 1) {
         for (const [folder, group] of sortedFolderEntries) {
+          const groupOrderLabel = group.usedCustomOrder
+            ? 'Roteiro Cerimonial (ordem personalizada)'
+            : 'Ordem Alfabética (A–Z)';
           zip.file(
             `${folder}/roteiro_cerimonial.html`,
             buildCeremonyPrintHtml({
@@ -625,10 +640,18 @@ export default function AdminPanel() {
               logoUrl,
               scopeTitle: group.rawLoc,
               documentType: 'ceremony',
-              orderLabel: group.usedCustomOrder
-                ? 'Roteiro Cerimonial (ordem personalizada)'
-                : 'Ordem Alfabética (A–Z)',
+              orderLabel: groupOrderLabel,
               autoPrint: false,
+            })
+          );
+          zip.file(
+            `${folder}/roteiro_cerimonial.pdf`,
+            buildCeremonyPdfBytes({
+              items: group.items,
+              eventName,
+              scopeTitle: group.rawLoc,
+              documentType: 'ceremony',
+              orderLabel: groupOrderLabel,
             })
           );
         }
@@ -640,8 +663,8 @@ export default function AdminPanel() {
       triggerFileDownload(content, `musicas-${eventSlug}.zip`);
       showToast(
         anyCustom
-          ? 'ZIP baixado na ordem do Roteiro Cerimonial (com CSV e roteiro)!'
-          : 'ZIP baixado em Ordem Alfabética A–Z (com CSV e roteiro)!'
+          ? 'ZIP baixado na ordem do Roteiro Cerimonial (com CSV, HTML e PDF)!'
+          : 'ZIP baixado em Ordem Alfabética A–Z (com CSV, HTML e PDF)!'
       );
     } catch (err) {
       showToast(err?.message || 'Erro ao gerar ZIP.');
@@ -657,7 +680,7 @@ export default function AdminPanel() {
     triggerFileDownload(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `musicas-${eventSlug}.csv`);
   };
 
-  const handlePrintList = () => {
+  const buildCurrentPrintOptions = () => {
     const scopeTitle = locationFilter === 'all' ? 'Todos os locais' : locationFilter;
     const orderLabel =
       sortBy === 'ceremony'
@@ -665,16 +688,31 @@ export default function AdminPanel() {
         : sortBy === 'name'
           ? 'Ordem Alfabética (A–Z)'
           : 'Mais Recentes Primeiro';
-    const opened = openCeremonyPrintWindow({
+    return {
       items: filteredSubmissions,
       eventName: siteSettings.eventName || APP_CONFIG.eventName,
       logoUrl: siteSettings.logoUrl || '',
       scopeTitle,
       documentType: sortBy === 'ceremony' ? 'ceremony' : 'admin-list',
       orderLabel,
-    });
+    };
+  };
+
+  const handleDownloadPdf = () => {
+    try {
+      const filename = downloadCeremonyPdf(buildCurrentPrintOptions());
+      showToast(`PDF baixado: ${filename}`);
+    } catch (err) {
+      showToast(err?.message || 'Não foi possível gerar o PDF.');
+    }
+  };
+
+  const handlePrintList = () => {
+    const printOpts = buildCurrentPrintOptions();
+    const opened = openCeremonyPrintWindow(printOpts);
     if (!opened) {
-      showToast('Permita pop-ups no navegador para abrir a visualização de impressão.');
+      const filename = downloadCeremonyPdf(printOpts);
+      showToast(`Pop-up bloqueado — PDF baixado diretamente (${filename})!`);
     }
   };
 
@@ -989,6 +1027,7 @@ export default function AdminPanel() {
           numberZipByOrder={numberZipByOrder}
           onToggleNumberZip={setNumberZipByOrder}
           onPrintList={handlePrintList}
+          onDownloadPdf={handleDownloadPdf}
           onExportCsv={handleExportCsv}
           onDownloadZip={handleDownloadZip}
           zipProgress={zipProgress}

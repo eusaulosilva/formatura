@@ -42,7 +42,7 @@ import {
   normalizeStartTimeDisplay,
   parseStartTimeInput
 } from '../utils/audioUtils.js';
-import { openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
+import { downloadCeremonyPdf, openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
 
 const DJ_CUSTOM_ORDER_KEY = 'formatura_dj_custom_order_v1';
 const DJ_PLAYED_IDS_KEY = 'formatura_dj_played_ids_v1';
@@ -1161,28 +1161,30 @@ export default function LiveDjMode({
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={queue.length === 0}
-            title="Imprimir ou salvar em PDF o roteiro na ordem exata exibida abaixo"
+            title="Visualizar roteiro para baixar em PDF diretamente ou imprimir"
             onClick={() => {
               const scopeTitle = selectedLocation === 'ALL' ? 'Todos os locais' : selectedLocation;
               const modeLabel =
                 queueMode === 'ceremony'
                   ? 'Roteiro Cerimonial (ordem personalizada)'
                   : 'Ordem Alfabética (A–Z)';
-              const opened = openCeremonyPrintWindow({
+              const printOpts = {
                 items: queue,
                 eventName,
                 logoUrl,
                 scopeTitle,
                 documentType: 'ceremony',
                 orderLabel: modeLabel,
-              });
+              };
+              const opened = openCeremonyPrintWindow(printOpts);
               if (!opened) {
-                setDjError('Permita pop-ups no navegador para abrir a visualização de impressão do roteiro.');
+                // Se o navegador bloqueou pop-up (comum no celular), baixa o PDF diretamente
+                downloadCeremonyPdf(printOpts);
               }
             }}
           >
             <Printer size={14} />
-            <span>Imprimir Roteiro</span>
+            <span>Roteiro / PDF</span>
           </button>
         </div>
       </div>
