@@ -542,12 +542,14 @@ export default function StudentForm() {
         )}
 
         {activeTab === 'lookup' ? (
-          <LookupAndEditTab
-            siteSettings={siteSettings}
-            nowMs={nowMs}
-            acceptAttr={acceptAttr}
-            onEditActiveChange={setIsEditActive}
-          />
+          <section className="card">
+            <LookupAndEditTab
+              siteSettings={siteSettings}
+              nowMs={nowMs}
+              acceptAttr={acceptAttr}
+              onEditActiveChange={setIsEditActive}
+            />
+          </section>
         ) : submittedRecord ? (
           <div className="card">
             <SubmissionReceipt

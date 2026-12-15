@@ -813,16 +813,30 @@
 .deadline-pill {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
+  max-width: 100%;
   margin-top: 14px;
-  padding: 6px 14px;
-  border-radius: 999px;
+  padding: 8px 14px;
+  border-radius: 14px;
   background: rgba(230, 184, 92, 0.12);
   border: 1px solid rgba(230, 184, 92, 0.32);
   color: #f3dc9e;
-  font-size: 0.81rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.deadline-pill svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+  .deadline-pill {
+    font-size: 0.77rem;
+    padding: 8px 12px;
+    border-radius: 12px;
+  }
 }
 
 .deadline-pill strong {
@@ -918,7 +932,7 @@
   border-radius: 13px;
   background: rgba(12, 18, 35, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  margin-bottom: 14px;
+  margin: 16px 0 0;
 }
 
 .public-tab {
@@ -937,6 +951,27 @@
   cursor: pointer;
   transition: all 0.16s ease;
   white-space: nowrap;
+}
+
+.public-tab svg {
+  flex-shrink: 0;
+}
+
+@media (max-width: 480px) {
+  .public-tabs {
+    grid-template-columns: auto 1fr;
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .public-tab {
+    font-size: 0.79rem;
+    padding: 9px 10px;
+    gap: 5px;
+    white-space: normal;
+    line-height: 1.25;
+    text-align: center;
+  }
 }
 
 .public-tab:hover {
