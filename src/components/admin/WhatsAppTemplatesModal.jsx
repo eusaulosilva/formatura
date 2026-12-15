@@ -168,6 +168,19 @@ export default function WhatsAppTemplatesModal({
               `🔗 *Link para envio:*\n${formLink}\n\n` +
               `Pedimos que todos realizem o envio dentro do prazo para que possamos organizar as entradas com antecedência. 🎶☺️`,
       },
+      {
+        id: 'deadline-warning',
+        title: '5. Aviso de Encerramento (Não Reabre)',
+        desc: 'Reforça que o formulário não será reaberto e que a produção escolherá a música de quem não enviar.',
+        defaultText:
+          `⚠️ *${buildWhatsAppMessageHeader(eventTitle, loc, 'Aviso Importante sobre o Prazo')}*\n\n` +
+          `Olá, formandos!👋☺️\n\n` +
+          `Lembramos que, *após o encerramento do prazo de envio, o formulário não será reaberto*.\n\n` +
+          `📅 *Prazo para envio:* até *${deadlineStr}*.\n\n` +
+          `🎵 *Atenção:* o não envio da música dentro do prazo estabelecido poderá ocasionar a *escolha da música pela produção* para a sua entrada na cerimônia de colação de grau.\n\n` +
+          `🔗 *Link para envio:*\n${formLink}\n\n` +
+          `Pedimos a colaboração de todos para que realizem o envio o quanto antes e garantam a música desejada. 🎶☺️`,
+      },
     ];
   }, [eventTitle, loc, deadlineStr, countdownHint, formLink, pendingNames, locSubmissions]);
 
@@ -476,7 +489,7 @@ export default function WhatsAppTemplatesModal({
                 <div>
                   <strong>
                     <User size={14} />
-                    5. Mensagem Individual Direta
+                    6. Mensagem Individual Direta
                   </strong>
                   <p>Escolha o formando e envie direto para o número dele no WhatsApp.</p>
                 </div>
