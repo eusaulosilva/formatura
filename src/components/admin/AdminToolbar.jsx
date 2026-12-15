@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  FileDown,
   FileSpreadsheet,
   FolderDown,
   Loader2,
@@ -25,6 +26,7 @@ export default function AdminToolbar({
   numberZipByOrder,
   onToggleNumberZip,
   onPrintList,
+  onDownloadPdf,
   onExportCsv,
   onDownloadZip,
   zipProgress,
@@ -104,9 +106,20 @@ export default function AdminToolbar({
             className="btn btn-secondary btn-sm"
             onClick={onPrintList}
             disabled={totalFiltered === 0}
+            title="Abrir pré-visualização A4 para baixar em PDF ou imprimir"
           >
             <Printer size={15} />
             <span>Imprimir</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onDownloadPdf}
+            disabled={totalFiltered === 0}
+            title="Baixar roteiro / lista diretamente em PDF (sem janela de impressão)"
+          >
+            <FileDown size={15} />
+            <span>PDF</span>
           </button>
           <button
             type="button"

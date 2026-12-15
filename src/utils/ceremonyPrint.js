@@ -12,6 +12,13 @@ import {
   normalizeStartTimeDisplay,
   stripFileExtension,
 } from './audioUtils.js';
+import {
+  buildCeremonyPdfBase64,
+  buildCeremonyPdfFilename,
+  downloadCeremonyPdf,
+} from './ceremonyPdf.js';
+
+export { downloadCeremonyPdf };
 
 function isSafeImageUrl(url) {
   const value = String(url || '').trim();
@@ -41,6 +48,7 @@ const DEFAULT_CAP_SVG = `
  * @param {string} [options.scopeTitle] - Local/turma ou "Todos os locais"
  * @param {string} [options.documentType] - 'ceremony' | 'admin-list'
  * @param {string} [options.orderLabel] - Rótulo da ordenação atual
+ * @param {boolean} [options.autoPrint] - Se true, dispara window.print() automaticamente ao abrir
  */
 export function buildCeremonyPrintHtml({
   items = [],
@@ -49,7 +57,7 @@ export function buildCeremonyPrintHtml({
   scopeTitle = 'Todos os locais',
   documentType = 'ceremony',
   orderLabel = 'Roteiro Cerimonial',
-  autoPrint = true,
+  autoPrint = false,
 } = {}) {
   const isCeremony = documentType === 'ceremony';
   const cleanEvent = String(eventName || 'Formatura').trim();
@@ -186,6 +194,23 @@ export function buildCeremonyPrintHtml({
       `;
     })
     .join('');
+
+  let pdfBase64 = '';
+  const pdfFilename = buildCeremonyPdfFilename({
+    scopeTitle: cleanScope,
+    documentType,
+  });
+  try {
+    pdfBase64 = buildCeremonyPdfBase64({
+      items,
+      eventName: cleanEvent,
+      scopeTitle: cleanScope,
+      documentType,
+      orderLabel,
+    });
+  } catch {
+    pdfBase64 = '';
+  }
 
   return `<!doctype html>
 <html lang="pt-BR">
@@ -759,12 +784,21 @@ export function buildCeremonyPrintHtml({
   <div class="screen-toolbar">
     <div class="screen-toolbar-info">
       <strong>Pré-visualização A4 Retrato — ${escapeHtml(cleanEvent)} (${escapeHtml(cleanScope)})</strong>
-      <span>Dica: mantenha a orientação em Retrato e ative "Gráficos de segundo plano" ao salvar em PDF.</span>
+      <span>Baixe o arquivo PDF diretamente ou clique em Imprimir se preferir imprimir em papel.</span>
     </div>
     <div class="screen-toolbar-actions">
-      <button type="button" class="toolbar-btn toolbar-btn-primary" onclick="window.print()">
-        Imprimir / Salvar PDF
+      ${
+        pdfBase64
+          ? `<button type="button" class="toolbar-btn toolbar-btn-primary" onclick="window.__downloadCeremonyPdf && window.__downloadCeremonyPdf()">
+        ⬇ Baixar PDF
       </button>
+      <button type="button" class="toolbar-btn toolbar-btn-ghost" onclick="window.print()">
+        Imprimir
+      </button>`
+          : `<button type="button" class="toolbar-btn toolbar-btn-primary" onclick="window.print()">
+        Imprimir / Salvar PDF
+      </button>`
+      }
       <button type="button" class="toolbar-btn toolbar-btn-ghost" onclick="window.close()">
         Fechar
       </button>
@@ -838,6 +872,34 @@ export function buildCeremonyPrintHtml({
   </main>
 
   ${
+    pdfBase64
+      ? `<script>
+    window.__downloadCeremonyPdf = function () {
+      try {
+        var b64 = ${JSON.stringify(pdfBase64)};
+        var bin = atob(b64);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        var blob = new Blob([bytes], { type: 'application/pdf' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = ${JSON.stringify(pdfFilename)};
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+      } catch (e) {
+        window.print();
+      }
+    };
+  </script>`
+      : ''
+  }
+
+  ${
     autoPrint
       ? `<script>
     (function () {
@@ -865,7 +927,7 @@ export function buildCeremonyPrintHtml({
 }
 
 export function openCeremonyPrintWindow(options) {
-  const html = buildCeremonyPrintHtml(options);
+  const html = buildCeremonyPrintHtml({ autoPrint: false, ...options });
   const win = window.open('', '_blank', 'width=840,height=1000');
   if (!win) return false;
   win.document.open();
