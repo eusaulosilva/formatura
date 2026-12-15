@@ -1009,3 +1009,49 @@ export async function extractEmbeddedAudioTitle(file) {
     return '';
   }
 }
+
+/**
+ * Ordena itens exatamente como na Mesa do DJ:
+ * - Quando useCustomOrder=true: usa a ordem personalizada da turma (ou fallback da ordem 'ALL'),
+ *   com novos envios ao final em ordem alfabética (A–Z).
+ * - Caso contrário (ou sem ordem personalizada): ordena sempre em Ordem Alfabética (A–Z).
+ */
+export function sortItemsByDjOrder(
+  items,
+  { locationKey = '', useCustomOrder = true, customOrders = {} } = {}
+) {
+  const byName = (a, b) =>
+    String(a.student_name || a.studentName || '').localeCompare(
+      String(b.student_name || b.studentName || ''),
+      'pt-BR'
+    );
+
+  const list = [...(items || [])];
+  if (!useCustomOrder) {
+    return { sorted: list.sort(byName), usedCustomOrder: false };
+  }
+
+  const locKey = String(locationKey || '').trim().toUpperCase();
+  const orders = customOrders && typeof customOrders === 'object' ? customOrders : {};
+  const specificIds =
+    locKey && Array.isArray(orders[locKey]) && orders[locKey].length > 0 ? orders[locKey] : null;
+  const allIds = Array.isArray(orders.ALL) && orders.ALL.length > 0 ? orders.ALL : null;
+  const activeIds = specificIds || allIds;
+
+  if (!activeIds) {
+    return { sorted: list.sort(byName), usedCustomOrder: false };
+  }
+
+  const indexMap = new Map();
+  activeIds.forEach((id, idx) => indexMap.set(String(id), idx));
+
+  const sorted = list.sort((a, b) => {
+    const ia = indexMap.has(String(a.id)) ? indexMap.get(String(a.id)) : 999999;
+    const ib = indexMap.has(String(b.id)) ? indexMap.get(String(b.id)) : 999999;
+    if (ia !== ib) return ia - ib;
+    return byName(a, b);
+  });
+
+  const anyMatched = sorted.some((item) => indexMap.has(String(item.id)));
+  return { sorted, usedCustomOrder: anyMatched };
+}
