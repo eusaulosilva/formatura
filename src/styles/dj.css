@@ -457,25 +457,34 @@
   gap: 8px;
 }
 
-.dj-cloud-pill {
-  display: inline-flex;
+.dj-cloud-banner {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 700;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-.dj-cloud-pill.synced {
-  background: rgba(52, 211, 153, 0.14);
-  border: 1px solid rgba(52, 211, 153, 0.34);
-  color: var(--success);
+.dj-cloud-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: #fde68a;
+  line-height: 1.4;
 }
 
-.dj-cloud-pill.dirty {
-  background: rgba(251, 191, 36, 0.14);
-  border: 1px solid rgba(251, 191, 36, 0.42);
+.dj-cloud-banner-text svg {
+  flex-shrink: 0;
   color: var(--warning);
+}
+
+.dj-cloud-banner-text strong {
+  color: #ffffff;
 }
 

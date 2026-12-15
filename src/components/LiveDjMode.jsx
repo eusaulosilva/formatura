@@ -686,14 +686,6 @@ export default function LiveDjMode({
 
   const nextUpStartText = normalizeStartTimeDisplay(nextUpTrack?.start_time);
 
-  const hasAnyCustomOrder = useMemo(
-    () =>
-      Object.values(customOrders || {}).some(
-        (arr) => Array.isArray(arr) && arr.length > 0
-      ),
-    [customOrders]
-  );
-
   const hasUnsavedCloudOrder = useMemo(() => {
     const normalizeMap = (obj) => {
       const out = {};
@@ -1082,24 +1074,6 @@ export default function LiveDjMode({
             <ListOrdered size={14} />
             <span>Roteiro Cerimonial</span>
           </button>
-          {queueMode === 'ceremony' && hasAnyCustomOrder && (
-            <span className={`dj-cloud-pill ${hasUnsavedCloudOrder ? 'dirty' : 'synced'}`}>
-              <Cloud size={12} />
-              <span>{hasUnsavedCloudOrder ? 'Não salvo na nuvem' : 'Salvo na nuvem ✓'}</span>
-            </span>
-          )}
-          {queueMode === 'ceremony' && typeof onSaveCeremonyOrders === 'function' && (
-            <button
-              type="button"
-              className={`btn btn-sm ${hasUnsavedCloudOrder ? 'btn-primary' : 'btn-secondary'}`}
-              disabled={savingCloudOrder || !isOnline || (!hasAnyCustomOrder && !hasUnsavedCloudOrder)}
-              onClick={handleSaveOrdersToCloud}
-              title="Salva a ordem do roteiro na Planilha Google para abrir igual em qualquer computador"
-            >
-              {savingCloudOrder ? <Loader2 size={14} className="spin" /> : <CloudUpload size={14} />}
-              <span>{savingCloudOrder ? 'Salvando...' : 'Salvar na Nuvem'}</span>
-            </button>
-          )}
           {queueMode === 'ceremony' && customOrders[scopeKey] && (
             <button
               type="button"
@@ -1212,6 +1186,30 @@ export default function LiveDjMode({
           </button>
         </div>
       </div>
+
+      {/* Aviso dedicado de sincronização na nuvem (não quebra o layout da barra de botões) */}
+      {queueMode === 'ceremony' &&
+        hasUnsavedCloudOrder &&
+        typeof onSaveCeremonyOrders === 'function' && (
+          <div className="dj-cloud-banner" role="status">
+            <div className="dj-cloud-banner-text">
+              <Cloud size={16} />
+              <span>
+                <strong>Alterações no roteiro ainda não salvas na nuvem.</strong> Salve para manter
+                a mesma ordem em qualquer computador.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={savingCloudOrder || !isOnline}
+              onClick={handleSaveOrdersToCloud}
+            >
+              {savingCloudOrder ? <Loader2 size={14} className="spin" /> : <CloudUpload size={14} />}
+              <span>{savingCloudOrder ? 'Salvando...' : 'Salvar na Nuvem'}</span>
+            </button>
+          </div>
+        )}
 
       <div style={{ marginBottom: 14 }}>
         <input
