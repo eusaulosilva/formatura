@@ -674,26 +674,95 @@ export default function AdminPanel() {
     }
   };
 
+  const getExportOrderedItems = () => {
+    const mergedOrders = getMergedCeremonyOrders();
+    const djModePref = getDjQueueModePref();
+    const hasAnySavedOrder = Object.values(mergedOrders).some(
+      (arr) => Array.isArray(arr) && arr.length > 0
+    );
+    // Se o admin escolheu explicitamente "Nome (A–Z)", respeita A–Z.
+    // Caso contrário, espelha a Mesa do DJ: Roteiro Cerimonial personalizado se ativo, ou Ordem Alfabética (A–Z).
+    const useCustomOrder =
+      sortBy !== 'name' &&
+      (sortBy === 'ceremony' ||
+        djModePref === 'ceremony' ||
+        (djModePref === null && hasAnySavedOrder));
+
+    if (locationFilter !== 'all') {
+      const { sorted, usedCustomOrder } = sortItemsByDjOrder(filteredSubmissions, {
+        locationKey: locationFilter,
+        useCustomOrder,
+        customOrders: mergedOrders,
+      });
+      return {
+        items: sorted,
+        usedCustomOrder,
+        orderLabel: usedCustomOrder
+          ? 'Roteiro Cerimonial (ordem personalizada)'
+          : 'Ordem Alfabética (A–Z)',
+      };
+    }
+
+    if (useCustomOrder && Array.isArray(mergedOrders.ALL) && mergedOrders.ALL.length > 0) {
+      const { sorted, usedCustomOrder } = sortItemsByDjOrder(filteredSubmissions, {
+        locationKey: 'ALL',
+        useCustomOrder: true,
+        customOrders: mergedOrders,
+      });
+      return {
+        items: sorted,
+        usedCustomOrder,
+        orderLabel: usedCustomOrder
+          ? 'Roteiro Cerimonial (ordem personalizada)'
+          : 'Ordem Alfabética (A–Z)',
+      };
+    }
+
+    const byLoc = new Map();
+    filteredSubmissions.forEach((item) => {
+      const loc = String(item.location || 'Geral').trim() || 'Geral';
+      if (!byLoc.has(loc)) byLoc.set(loc, []);
+      byLoc.get(loc).push(item);
+    });
+    const sortedLocs = Array.from(byLoc.keys()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    const combined = [];
+    let anyCustom = false;
+    for (const loc of sortedLocs) {
+      const { sorted, usedCustomOrder } = sortItemsByDjOrder(byLoc.get(loc), {
+        locationKey: loc,
+        useCustomOrder,
+        customOrders: mergedOrders,
+      });
+      if (usedCustomOrder) anyCustom = true;
+      combined.push(...sorted);
+    }
+    return {
+      items: combined,
+      usedCustomOrder: anyCustom,
+      orderLabel: anyCustom
+        ? 'Roteiro Cerimonial (ordem personalizada)'
+        : sortedLocs.length > 1
+          ? 'Ordem Alfabética por Local (A–Z)'
+          : 'Ordem Alfabética (A–Z)',
+    };
+  };
+
   const handleExportCsv = () => {
-    const csv = generateSubmissionsCsv(filteredSubmissions);
+    const { items } = getExportOrderedItems();
+    const csv = generateSubmissionsCsv(items);
     const eventSlug = slugify(siteSettings.eventName || APP_CONFIG.eventName) || 'formatura';
     triggerFileDownload(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `musicas-${eventSlug}.csv`);
   };
 
   const buildCurrentPrintOptions = () => {
     const scopeTitle = locationFilter === 'all' ? 'Todos os locais' : locationFilter;
-    const orderLabel =
-      sortBy === 'ceremony'
-        ? 'Ordem do Cerimonial (Local + A–Z)'
-        : sortBy === 'name'
-          ? 'Ordem Alfabética (A–Z)'
-          : 'Mais Recentes Primeiro';
+    const { items, usedCustomOrder, orderLabel } = getExportOrderedItems();
     return {
-      items: filteredSubmissions,
+      items,
       eventName: siteSettings.eventName || APP_CONFIG.eventName,
       logoUrl: siteSettings.logoUrl || '',
       scopeTitle,
-      documentType: sortBy === 'ceremony' ? 'ceremony' : 'admin-list',
+      documentType: sortBy === 'ceremony' || usedCustomOrder ? 'ceremony' : 'admin-list',
       orderLabel,
     };
   };
