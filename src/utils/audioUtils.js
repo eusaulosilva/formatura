@@ -102,7 +102,7 @@ export function validateAudioFile(file, config) {
     return { valid: false, error: 'O arquivo selecionado está vazio.' };
   }
 
-  const maxMB = config.maxFileSizeMB || 20;
+  const maxMB = config.maxFileSizeMB || 35;
   const maxBytes = maxMB * 1024 * 1024;
   if (file.size > maxBytes) {
     return {

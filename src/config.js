@@ -30,8 +30,8 @@ export const APP_CONFIG = {
   // URL do Web App do Google Apps Script (/exec)
   appsScriptUrl: (import.meta.env?.VITE_APPS_SCRIPT_URL || '').trim(),
 
-  // Regras de validação do áudio (20 MB é o limite seguro para envio)
-  maxFileSizeMB: Number(import.meta.env?.VITE_MAX_FILE_SIZE_MB) || 20,
+  // Regras de validação do áudio (até 35 MB; arquivos > 6 MB são otimizados automaticamente antes do envio)
+  maxFileSizeMB: Math.max(35, Number(import.meta.env?.VITE_MAX_FILE_SIZE_MB) || 35),
   allowedExtensions: ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.aiff', '.aif'],
   allowedMimeTypes: [
     'audio/mpeg',

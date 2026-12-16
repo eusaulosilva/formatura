@@ -26,7 +26,7 @@ E na **Planilha Google** (`Envios`), cada envio grava automaticamente:
   - Nome completo com prévia em tempo real (`Mansidão / Maria Silva.mp3`)
   - Telefone/WhatsApp com máscara brasileira
   - Upload com arrastar e soltar + player de prévia antes de enviar
-  - Validação de formato (`MP3`, `WAV`, `M4A`, `OGG`) e tamanho máximo (`20 MB`)
+  - Validação de formato (`MP3`, `WAV`, `M4A`, `OGG`) e tamanho máximo (`35 MB`)
   - Renomeação única por pasta (`Nome (2).mp3`, `Nome (3).mp3`)
 - **Painel Admin protegido por senha (`#/admin`)**:
   - Autenticação validada no servidor do Google Apps Script
