@@ -27,6 +27,7 @@ import {
 } from '../../utils/audioUtils.js';
 import { buildQrSvgDataUrl } from '../../utils/qrCodeSvg.js';
 import { getEffectiveDeadlineForLocation } from '../../services/musicService.js';
+import { APP_CONFIG } from '../../config.js';
 
 function buildWhatsAppShareUrl(text) {
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
@@ -180,6 +181,26 @@ export default function WhatsAppTemplatesModal({
           `🎵 *Atenção:* o não envio da música dentro do prazo estabelecido poderá ocasionar a *escolha da música pela produção* para a sua entrada na cerimônia de colação de grau.\n\n` +
           `🔗 *Link para envio:*\n${formLink}\n\n` +
           `Pedimos a colaboração de todos para que realizem o envio o quanto antes e garantam a música desejada. 🎶☺️`,
+      },
+      {
+        id: 'upload-guide',
+        title: '6. Orientações de Envio, Corte e Tamanho',
+        desc: 'Explica que o arquivo precisa estar no aparelho, inclui link do MP3Cut e limite de tamanho.',
+        defaultText:
+          `🎓 *${buildWhatsAppMessageHeader(eventTitle, loc, 'Orientações para Envio da Música')}*\n\n` +
+          `Olá, formandos!👋☺️\n\n` +
+          `Confira as orientações para enviar corretamente a música da sua entrada na cerimônia de colação de grau:\n\n` +
+          `📱 *Arquivo salvo no aparelho:* a música precisa estar *baixada no armazenamento do seu telefone* (ou computador) para poder ser enviada pelo formulário.\n\n` +
+          `🎵 *Como enviar:* você pode enviar a música *já cortada* ou *completa*, indicando no formulário o *minuto exato* em que deseja que ela comece a tocar.\n\n` +
+          `✂️ *Quer cortar a música antes de enviar?*\n` +
+          `Você pode cortar gratuitamente pelo celular ou computador usando este site:\n` +
+          `https://mp3cut.net/pt/\n\n` +
+          `📦 *Tamanho máximo do arquivo:* até *${APP_CONFIG.maxFileSizeMB} MB* (formatos aceitos: *MP3, WAV, M4A, AAC, OGG, FLAC* e *AIFF*).\n` +
+          `💡 *Dica:* se a sua música passar de *${APP_CONFIG.maxFileSizeMB} MB*, basta cortar o trecho desejado ou salvar em *MP3* no link acima que o arquivo fica bem leve!\n\n` +
+          `📅 *Prazo para envio:* até *${deadlineStr}*.\n\n` +
+          `🔍 *Importante:* após o envio, guarde o *número do protocolo*. Com ele, você pode consultar o status e ajustar o minuto de início até o encerramento do prazo.\n\n` +
+          `🔗 *Link para enviar sua música:*\n${formLink}\n\n` +
+          `Qualquer dúvida, estamos à disposição! 🎶☺️`,
       },
     ];
   }, [eventTitle, loc, deadlineStr, countdownHint, formLink, pendingNames, locSubmissions]);
@@ -489,7 +510,7 @@ export default function WhatsAppTemplatesModal({
                 <div>
                   <strong>
                     <User size={14} />
-                    6. Mensagem Individual Direta
+                    7. Mensagem Individual Direta
                   </strong>
                   <p>Escolha o formando e envie direto para o número dele no WhatsApp.</p>
                 </div>
