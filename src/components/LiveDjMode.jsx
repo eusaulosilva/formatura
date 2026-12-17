@@ -1071,22 +1071,24 @@ export default function LiveDjMode({
         </div>
 
         <div className="dj-order-controls">
-          <button
-            type="button"
-            className={`btn btn-sm ${queueMode === 'alpha' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setQueueMode('alpha')}
-          >
-            <span>Ordem A–Z</span>
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${queueMode === 'ceremony' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setQueueMode('ceremony')}
-            title="Arraste os cartões ou use as setas ↑↓ para montar a sequência exata do cerimonial"
-          >
-            <ListOrdered size={14} />
-            <span>Roteiro Cerimonial</span>
-          </button>
+          <div className="dj-segmented" role="group" aria-label="Modo de ordenação">
+            <button
+              type="button"
+              className={`dj-seg-btn ${queueMode === 'alpha' ? 'active' : ''}`}
+              onClick={() => setQueueMode('alpha')}
+            >
+              <span>Ordem A–Z</span>
+            </button>
+            <button
+              type="button"
+              className={`dj-seg-btn ${queueMode === 'ceremony' ? 'active' : ''}`}
+              onClick={() => setQueueMode('ceremony')}
+              title="Arraste os cartões ou use as setas ↑↓ para montar a sequência exata do cerimonial"
+            >
+              <ListOrdered size={14} />
+              <span>Roteiro Cerimonial</span>
+            </button>
+          </div>
           {queueMode === 'ceremony' && customOrders[scopeKey] && (
             <button
               type="button"

@@ -189,94 +189,137 @@
   cursor: pointer;
 }
 
-/* Barra de transporte unificada */
+/* Barra de transporte unificada (estilo hardware de palco) */
 .dj-transport-dock {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(7, 11, 22, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(6, 10, 20, 0.82) 0%, rgba(10, 16, 32, 0.72) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
 .dj-transport-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 9px;
 }
 
 .dj-t-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  height: 40px;
-  padding: 0 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: rgba(255, 255, 255, 0.045);
-  color: #e2e8f0;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(35, 48, 78, 0.85) 0%, rgba(20, 29, 52, 0.96) 100%);
+  color: #f1f5f9;
   font-family: inherit;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   font-weight: 600;
+  letter-spacing: 0.01em;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 3px 10px rgba(0, 0, 0, 0.36);
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.1s ease;
 }
 
 .dj-t-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.2);
+  background: linear-gradient(180deg, rgba(46, 62, 98, 0.92) 0%, rgba(27, 39, 68, 0.98) 100%);
+  border-color: rgba(230, 184, 92, 0.42);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 6px 16px rgba(0, 0, 0, 0.42);
+}
+
+.dj-t-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.4),
+    0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.dj-t-btn:focus-visible {
+  outline: 2px solid rgba(230, 184, 92, 0.65);
+  outline-offset: 2px;
 }
 
 .dj-t-btn:disabled {
-  opacity: 0.42;
+  opacity: 0.4;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .dj-t-btn-icon {
-  width: 40px;
+  width: 44px;
   padding: 0;
 }
 
 .dj-t-btn-play {
-  height: 42px;
-  padding: 0 22px;
-  border-radius: 11px;
-  border: none;
-  background: linear-gradient(135deg, #f6d37e 0%, #dfab41 100%);
-  color: #0e1422;
+  height: 46px;
+  min-width: 146px;
+  padding: 0 26px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 236, 179, 0.55);
+  background: linear-gradient(180deg, #fae094 0%, #e5b146 60%, #d2992c 100%);
+  color: #111622;
   font-weight: 800;
-  font-size: 0.9rem;
-  box-shadow: 0 6px 20px rgba(230, 184, 92, 0.28);
+  font-size: 0.92rem;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 8px 24px rgba(230, 184, 92, 0.34),
+    0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
 .dj-t-btn-play:hover:not(:disabled) {
-  background: linear-gradient(135deg, #fae09b 0%, #e7b74f 100%);
+  background: linear-gradient(180deg, #fde8a9 0%, #ecc05b 60%, #dca334 100%);
+  border-color: rgba(255, 245, 210, 0.8);
+  color: #0b0f19;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 10px 28px rgba(230, 184, 92, 0.46),
+    0 3px 8px rgba(0, 0, 0, 0.45);
 }
 
 .dj-t-btn-stop {
-  background: rgba(248, 113, 113, 0.09);
-  border-color: rgba(248, 113, 113, 0.28);
-  color: #fca5a5;
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.22) 0%, rgba(153, 27, 27, 0.18) 100%);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+  box-shadow:
+    inset 0 1px 0 rgba(254, 202, 202, 0.16),
+    0 3px 10px rgba(0, 0, 0, 0.34);
 }
 
 .dj-t-btn-stop:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.18);
-  border-color: rgba(248, 113, 113, 0.46);
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.32) 0%, rgba(185, 28, 28, 0.26) 100%);
+  border-color: rgba(248, 113, 113, 0.68);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(254, 202, 202, 0.24),
+    0 6px 18px rgba(239, 68, 68, 0.24);
 }
 
 /* Faixa Cue: Próximo a entrar */
 .dj-cue-strip {
   margin-top: 14px;
-  padding: 12px 15px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-left: 3px solid var(--gold);
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(230, 184, 92, 0.08) 0%, rgba(255, 255, 255, 0.025) 55%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-left: 3.5px solid var(--gold);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -293,13 +336,13 @@
 }
 
 .dj-cue-num {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: rgba(230, 184, 92, 0.12);
-  border: 1px solid rgba(230, 184, 92, 0.3);
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(230, 184, 92, 0.14);
+  border: 1px solid rgba(230, 184, 92, 0.34);
   color: var(--gold-bright);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
@@ -368,23 +411,34 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 15px;
-  border-radius: 10px;
-  background: rgba(230, 184, 92, 0.14);
-  border: 1px solid rgba(230, 184, 92, 0.42);
-  color: var(--gold-bright);
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(230, 184, 92, 0.24) 0%, rgba(196, 145, 45, 0.15) 100%);
+  border: 1px solid rgba(230, 184, 92, 0.55);
+  color: #fef3c7;
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.2),
+    0 4px 14px rgba(0, 0, 0, 0.3);
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.1s ease;
 }
 
 .dj-btn-cue-fire:hover {
-  background: rgba(230, 184, 92, 0.24);
-  border-color: rgba(230, 184, 92, 0.65);
+  background: linear-gradient(180deg, rgba(246, 211, 126, 0.34) 0%, rgba(212, 162, 67, 0.24) 100%);
+  border-color: var(--gold-bright);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 251, 235, 0.3),
+    0 6px 18px rgba(230, 184, 92, 0.24);
+}
+
+.dj-btn-cue-fire:active {
+  transform: translateY(1px) scale(0.985);
 }
 
 /* Rodapé DSP com LEDs */
@@ -394,9 +448,9 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 11px 24px;
-  background: rgba(6, 10, 20, 0.65);
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 12px 24px;
+  background: rgba(6, 10, 20, 0.72);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .dj-dsp-toggles {
@@ -418,52 +472,99 @@
 .dj-led-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, rgba(28, 38, 64, 0.7) 0%, rgba(16, 23, 42, 0.85) 100%);
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
 }
 
 .dj-led-toggle:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, rgba(38, 52, 84, 0.85) 0%, rgba(22, 32, 56, 0.92) 100%);
   color: var(--text-primary);
 }
 
+.dj-led-toggle:active {
+  transform: translateY(1px);
+}
+
 .dj-led-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #475569;
   flex-shrink: 0;
 }
 
 .dj-led-toggle.active {
-  background: rgba(52, 211, 153, 0.09);
-  border-color: rgba(52, 211, 153, 0.3);
-  color: #d1fae5;
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.2) 0%, rgba(6, 95, 70, 0.22) 100%);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #ecfdf5;
 }
 
 .dj-led-toggle.active .dj-led-dot {
   background: #34d399;
-  box-shadow: 0 0 7px rgba(52, 211, 153, 0.8);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.9);
 }
 
 .dj-led-toggle.gold.active {
-  background: rgba(230, 184, 92, 0.1);
-  border-color: rgba(230, 184, 92, 0.34);
+  background: linear-gradient(180deg, rgba(230, 184, 92, 0.22) 0%, rgba(180, 130, 35, 0.18) 100%);
+  border-color: rgba(246, 211, 126, 0.45);
   color: #fef3c7;
 }
 
 .dj-led-toggle.gold.active .dj-led-dot {
   background: var(--gold-bright);
-  box-shadow: 0 0 7px rgba(246, 211, 126, 0.85);
+  box-shadow: 0 0 8px rgba(246, 211, 126, 0.9);
+}
+
+/* Controle segmentado da barra da fila (Ordem A-Z | Roteiro Cerimonial) */
+.dj-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(7, 11, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  gap: 3px;
+}
+
+.dj-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.79rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.dj-seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.dj-seg-btn.active {
+  background: linear-gradient(180deg, #f6d37e 0%, #dfab41 100%);
+  color: #111622;
+  font-weight: 700;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 2px 8px rgba(230, 184, 92, 0.28);
 }
 
 .dj-kbd-hint {
