@@ -202,15 +202,43 @@ export default function WhatsAppTemplatesModal({
           `🔗 *Link para enviar sua música:*\n${formLink}\n\n` +
           `Qualquer dúvida, estamos à disposição! 🎶☺️`,
       },
+      {
+        id: 'edit-or-replace',
+        title: '7. Como Editar o Corte ou Trocar a Música',
+        desc: 'Ensina quem já enviou a alterar o minuto ou substituir o arquivo sem duplicar o envio.',
+        defaultText:
+          `✏️ *${buildWhatsAppMessageHeader(eventTitle, loc, 'Como Editar ou Trocar sua Música')}*\n\n` +
+          `Olá, formandos!👋☺️\n\n` +
+          `Se você *já enviou* sua música e deseja *alterar o minuto de início* ou *trocar o arquivo* (por exemplo, enviar a música já cortada), *não precisa fazer um novo envio*!\n\n` +
+          `Siga este passo a passo para atualizar seu envio sem duplicar na lista:\n\n` +
+          `1️⃣ Acesse o link abaixo e toque na aba *"Já enviei (consultar status)"* no topo da página;\n` +
+          `2️⃣ Digite o seu *número do protocolo* ou o *telefone (WhatsApp)* informado no envio e clique em *Consultar*;\n` +
+          `3️⃣ Toque em *"Alterar minuto ou trocar música"* e escolha se deseja mudar só o minuto inicial ou enviar o novo arquivo.\n\n` +
+          `✂️ *Precisa cortar a música antes de trocar?*\n` +
+          `https://mp3cut.net/pt/\n\n` +
+          `📅 *Prazo para alterações:* até *${deadlineStr}*.\n\n` +
+          `🔗 *Link para acessar:*\n${formLink}\n\n` +
+          `Assim sua música anterior é substituída automaticamente e evitamos envios duplicados! 🎶☺️`,
+      },
     ];
   }, [eventTitle, loc, deadlineStr, countdownHint, formLink, pendingNames, locSubmissions]);
 
   const individualText = useMemo(() => {
     if (!selectedStudent) return '';
-    const firstName = (selectedStudent.student_name || 'formando').split(' ')[0];
+    const firstName = String(selectedStudent.student_name || 'formando').split(' ')[0];
     const proto = buildProtocolCode(selectedStudent.id);
     const startDisp = normalizeStartTimeDisplay(selectedStudent.start_time) || 'Do início (00:00)';
 
+    if (individualReason === 'double_submission') {
+      return (
+        `🎓 *${buildWhatsAppMessageHeader(eventTitle, loc, 'Envio Duplicado')}*\n\n` +
+        `Olá, ${firstName}!👋☺️\n\n` +
+        `Notamos que você realizou *dois envios* de música no formulário (protocolo mais recente: *${proto}*).\n\n` +
+        `Você confirma se devemos manter apenas o *envio mais recente* e remover o anterior da lista?\n\n` +
+        `💡 *Dica:* sempre que precisar alterar o minuto ou trocar o arquivo, basta acessar a aba *"Já enviei (consultar status)"* no link abaixo — assim o arquivo antigo é substituído automaticamente!\n\n` +
+        `🔗 *Link para acesso:*\n${formLink}`
+      );
+    }
     if (individualReason === 'duplicate') {
       return (
         `🎓 *${buildWhatsAppMessageHeader(eventTitle, loc, 'Música de Entrada')}*\n\n` +
@@ -510,7 +538,7 @@ export default function WhatsAppTemplatesModal({
                 <div>
                   <strong>
                     <User size={14} />
-                    7. Mensagem Individual Direta
+                    8. Mensagem Individual Direta
                   </strong>
                   <p>Escolha o formando e envie direto para o número dele no WhatsApp.</p>
                 </div>
@@ -541,7 +569,8 @@ export default function WhatsAppTemplatesModal({
                       onChange={(e) => setIndividualReason(e.target.value)}
                     >
                       <option value="confirmed">Confirmar música conferida</option>
-                      <option value="duplicate">Avisar sobre música repetida</option>
+                      <option value="double_submission">Avisar sobre envio duplicado (2 músicas)</option>
+                      <option value="duplicate">Avisar sobre música repetida na turma</option>
                       <option value="adjust">Pedir ajuste / confirmação</option>
                     </select>
                   </div>

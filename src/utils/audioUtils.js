@@ -612,8 +612,12 @@ export function normalizeSongTitleForComparison(filename) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    // Remove domínios e marcas de sites de corte/download (ex.: mp3cut.net, y2mate.com)
+    .replace(/\b(mp3cut|audiotrimmer|clideo|kapwing|y2mate|snaptube|snapinsta|ssstik|spotidown|online-audio-converter)\.(net|com|org|io|app)\b/g, ' ')
+    // Remove numeração de cópia no final, ex.: (1), (2), [2]
+    .replace(/[\(\[]\s*\d+\s*[\)\]]/g, ' ')
     .replace(
-      /\b(official|oficial|video|clipe|audio|lyrics|letra|hd|4k|mp3cut|cortada|cortado|trecho|download|youtube)\b/g,
+      /\b(official|oficial|video|clipe|audio|lyrics|letra|hd|4k|mp3cut|audiotrimmer|clideo|y2mate|snaptube|cortada|cortado|corte|trecho|cut|trim|trimmed|download|youtube|net|com|mp3|m4a|wav|aac|128kbps|192kbps|256kbps|320kbps|128k|192k|320k)\b/g,
       ' '
     )
     .replace(/[^a-z0-9]+/g, ' ')
