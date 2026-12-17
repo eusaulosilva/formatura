@@ -10,6 +10,7 @@ import {
   Folder,
   GripVertical,
   HardDriveDownload,
+  Link2,
   ListOrdered,
   Loader2,
   Pause,
@@ -43,6 +44,7 @@ import {
   parseStartTimeInput
 } from '../utils/audioUtils.js';
 import { downloadCeremonyPdf, openCeremonyPrintWindow } from '../utils/ceremonyPrint.js';
+import { formatLinkedNamesShort, getLinkedSubmissions } from '../utils/manualDuplicates.js';
 
 const DJ_CUSTOM_ORDER_KEY = 'formatura_dj_custom_order_v1';
 const DJ_PLAYED_IDS_KEY = 'formatura_dj_played_ids_v1';
@@ -66,6 +68,8 @@ export default function LiveDjMode({
   logoUrl = '',
   savedCeremonyOrders = {},
   onSaveCeremonyOrders,
+  manualDuplicateLinks = {},
+  onOpenManualDuplicate,
   onClose,
 }) {
   const [selectedLocation, setSelectedLocation] = useState(initialLocation || 'ALL');
@@ -334,6 +338,9 @@ export default function LiveDjMode({
   const keydownHandlerRef = useRef(null);
   keydownHandlerRef.current = (e) => {
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    if (e.target && typeof e.target.closest === 'function' && e.target.closest('[role="dialog"]')) {
+      return;
+    }
     if (e.code === 'Space') {
       e.preventDefault();
       togglePlayPause();
@@ -845,6 +852,32 @@ export default function LiveDjMode({
                     </span>
                   </>
                 )}
+                {(() => {
+                  if (!currentTrack) return null;
+                  const currentLinkedManual = getLinkedSubmissions(
+                    manualDuplicateLinks,
+                    currentTrack.id,
+                    submissions
+                  );
+                  if (currentLinkedManual.length === 0) return null;
+                  const tooltip = currentLinkedManual
+                    .map((s) => s.student_name || s.studentName || 'Formando(a)')
+                    .join(', ');
+                  return (
+                    <>
+                      <span className="dj-loc-sep" aria-hidden="true">•</span>
+                      <button
+                        type="button"
+                        className="dj-meta-dup-badge"
+                        onClick={() => onOpenManualDuplicate?.(currentTrack)}
+                        title={`Marcada como repetida com: ${tooltip} (clique para editar)`}
+                      >
+                        <Link2 size={11} />
+                        <span>Repetida com {formatLinkedNamesShort(currentLinkedManual)}</span>
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="dj-deck-title">
@@ -1267,6 +1300,10 @@ export default function LiveDjMode({
           const startText = normalizeStartTimeDisplay(item.start_time);
           const durText = normalizeDurationDisplay(item.duration_formatted);
           const canReorder = queueMode === 'ceremony' && !search.trim();
+          const padLinkedManual = getLinkedSubmissions(manualDuplicateLinks, item.id, submissions);
+          const padLinkedTooltip = padLinkedManual
+            .map((s) => s.student_name || s.studentName || 'Formando(a)')
+            .join(', ');
 
           return (
             <div
@@ -1326,6 +1363,24 @@ export default function LiveDjMode({
                       </button>
                     </span>
                   )}
+                  {typeof onOpenManualDuplicate === 'function' && (
+                    <button
+                      type="button"
+                      className={`dj-mini-order-btn ${padLinkedManual.length > 0 ? 'is-linked' : ''}`}
+                      title={
+                        padLinkedManual.length > 0
+                          ? `Repetida com ${padLinkedTooltip} (clique para editar)`
+                          : 'Marcar como música repetida (controle do DJ)'
+                      }
+                      aria-label="Marcar como música repetida"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenManualDuplicate(item);
+                      }}
+                    >
+                      <Link2 size={11} />
+                    </button>
+                  )}
                   {isReady && (
                     <span
                       className="dj-ready-tag"
@@ -1356,6 +1411,20 @@ export default function LiveDjMode({
                   </>
                 )}
               </div>
+              {padLinkedManual.length > 0 && (
+                <button
+                  type="button"
+                  className="dj-pad-dup-tag"
+                  title={`Marcada como repetida com: ${padLinkedTooltip} (clique para editar)`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenManualDuplicate?.(item);
+                  }}
+                >
+                  <Link2 size={11} />
+                  <span>Repetida com {formatLinkedNamesShort(padLinkedManual)}</span>
+                </button>
+              )}
               <div className="dj-pad-cta">
                 {isLoading
                   ? 'Carregando áudio...'

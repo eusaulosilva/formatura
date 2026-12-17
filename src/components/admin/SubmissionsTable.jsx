@@ -6,6 +6,7 @@ import {
   Download,
   Edit3,
   Folder,
+  Link2,
   Loader2,
   MessageCircle,
   Pause,
@@ -21,6 +22,7 @@ import {
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
 } from '../../utils/audioUtils.js';
+import { formatLinkedNamesShort, getLinkedSubmissions } from '../../utils/manualDuplicates.js';
 
 function getInitials(name) {
   const parts = String(name || '')
@@ -34,6 +36,7 @@ function getInitials(name) {
 
 export default function SubmissionsTable({
   items,
+  allSubmissions,
   eventName = 'Formatura',
   playingId,
   audioLoadingId,
@@ -41,10 +44,12 @@ export default function SubmissionsTable({
   deletingId,
   duplicateIds,
   duplicateStudentIds,
+  manualDuplicateLinks = {},
   onTogglePlay,
   onOpenTrimmer,
   onDownloadSingle,
   onToggleReviewed,
+  onOpenManualDuplicate,
   onOpenEdit,
   onDelete,
 }) {
@@ -77,6 +82,14 @@ export default function SubmissionsTable({
               const isLoadingAudio = audioLoadingId === item.id;
               const isDuplicate = duplicateIds.has(item.id);
               const isDuplicateStudent = Boolean(duplicateStudentIds?.has(item.id));
+              const linkedManual = getLinkedSubmissions(
+                manualDuplicateLinks,
+                item.id,
+                allSubmissions || items
+              );
+              const linkedManualTooltip = linkedManual
+                .map((s) => s.student_name || s.studentName || 'Formando(a)')
+                .join(', ');
               const studentName = item.student_name || item.studentName || '';
               const firstName = studentName.split(' ')[0] || 'formando(a)';
               const songDisplay =
@@ -133,6 +146,17 @@ export default function SubmissionsTable({
                         <span className="file-badge" title={songDisplay}>
                           {songDisplay}
                         </span>
+                        {linkedManual.length > 0 && (
+                          <button
+                            type="button"
+                            className="duplicate-mini-badge duplicate-mini-badge-btn"
+                            onClick={() => onOpenManualDuplicate?.(item)}
+                            title={`Marcada pelo DJ como repetida com: ${linkedManualTooltip} (clique para editar)`}
+                          >
+                            <Link2 size={11} />
+                            <span>Repetida com {formatLinkedNamesShort(linkedManual)}</span>
+                          </button>
+                        )}
                         {isDuplicateStudent && (
                           <span
                             className="duplicate-mini-badge"
@@ -142,7 +166,7 @@ export default function SubmissionsTable({
                             Envio duplicado
                           </span>
                         )}
-                        {isDuplicate && !isDuplicateStudent && (
+                        {isDuplicate && !isDuplicateStudent && linkedManual.length === 0 && (
                           <span
                             className="duplicate-mini-badge"
                             title="Outro formando no mesmo local enviou esta mesma música"
@@ -215,6 +239,20 @@ export default function SubmissionsTable({
                       >
                         <Scissors size={13} />
                         <span>Cortar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`btn btn-sm btn-icon ${linkedManual.length > 0 ? 'btn-dup-active' : 'btn-secondary'}`}
+                        onClick={() => onOpenManualDuplicate?.(item)}
+                        title={
+                          linkedManual.length > 0
+                            ? `Repetida com ${linkedManualTooltip} (clique para editar)`
+                            : 'Marcar como música repetida (controle do DJ)'
+                        }
+                        aria-label="Marcar como música repetida"
+                      >
+                        <Link2 size={14} />
                       </button>
 
                       <button
