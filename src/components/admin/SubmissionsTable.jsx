@@ -40,6 +40,7 @@ export default function SubmissionsTable({
   togglingReviewId,
   deletingId,
   duplicateIds,
+  duplicateStudentIds,
   onTogglePlay,
   onOpenTrimmer,
   onDownloadSingle,
@@ -75,6 +76,7 @@ export default function SubmissionsTable({
               const isPlaying = playingId === item.id;
               const isLoadingAudio = audioLoadingId === item.id;
               const isDuplicate = duplicateIds.has(item.id);
+              const isDuplicateStudent = Boolean(duplicateStudentIds?.has(item.id));
               const studentName = item.student_name || item.studentName || '';
               const firstName = studentName.split(' ')[0] || 'formando(a)';
               const songDisplay =
@@ -131,7 +133,16 @@ export default function SubmissionsTable({
                         <span className="file-badge" title={songDisplay}>
                           {songDisplay}
                         </span>
-                        {isDuplicate && (
+                        {isDuplicateStudent && (
+                          <span
+                            className="duplicate-mini-badge"
+                            title="Este formando enviou mais de uma música neste local"
+                          >
+                            <AlertTriangle size={11} />
+                            Envio duplicado
+                          </span>
+                        )}
+                        {isDuplicate && !isDuplicateStudent && (
                           <span
                             className="duplicate-mini-badge"
                             title="Outro formando no mesmo local enviou esta mesma música"

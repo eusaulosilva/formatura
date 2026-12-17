@@ -213,35 +213,75 @@ export default function AdminPanel() {
     return Array.from(set);
   }, [siteSettings.locations, submissions]);
 
-  // Detecta músicas repetidas no mesmo local (por SHA-256 ou nome parecido)
-  const duplicateIds = useMemo(() => {
+  // Detecta músicas repetidas (SHA-256 ou nome de arquivo parecido) E envios duplicados do mesmo formando
+  const { duplicateIds, duplicateStudentIds, allDuplicateIds } = useMemo(() => {
     const titleCounts = new Map();
     const shaCounts = new Map();
+    const studentNameCounts = new Map();
+    const phoneCounts = new Map();
+
+    const normStudentName = (raw) =>
+      String(raw || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const normPhoneDigits = (raw) => String(raw || '').replace(/\D/g, '');
+
     submissions.forEach((s) => {
-      const loc = s.location || '';
-      const norm = normalizeSongTitleForComparison(
+      const loc = String(s.location || '').trim().toLowerCase();
+      const normSong = normalizeSongTitleForComparison(
         s.original_filename || s.download_filename || s.songTitle
       );
-      if (norm) {
-        const key = `${loc}::${norm}`;
+      if (normSong) {
+        const key = `${loc}::${normSong}`;
         titleCounts.set(key, (titleCounts.get(key) || 0) + 1);
       }
       if (s.sha256) {
         const shaKey = `${loc}::${s.sha256}`;
         shaCounts.set(shaKey, (shaCounts.get(shaKey) || 0) + 1);
       }
+      const sName = normStudentName(s.student_name || s.studentName);
+      if (sName) {
+        const nameKey = `${loc}::${sName}`;
+        studentNameCounts.set(nameKey, (studentNameCounts.get(nameKey) || 0) + 1);
+      }
+      const digits = normPhoneDigits(s.phone);
+      if (digits.length >= 8) {
+        const phoneKey = `${loc}::${digits}`;
+        phoneCounts.set(phoneKey, (phoneCounts.get(phoneKey) || 0) + 1);
+      }
     });
-    const dupes = new Set();
+
+    const songDupes = new Set();
+    const studentDupes = new Set();
+    const combined = new Set();
+
     submissions.forEach((s) => {
-      const loc = s.location || '';
-      const norm = normalizeSongTitleForComparison(
+      const loc = String(s.location || '').trim().toLowerCase();
+      const normSong = normalizeSongTitleForComparison(
         s.original_filename || s.download_filename || s.songTitle
       );
-      const titleHit = norm && (titleCounts.get(`${loc}::${norm}`) || 0) > 1;
+      const titleHit = normSong && (titleCounts.get(`${loc}::${normSong}`) || 0) > 1;
       const shaHit = s.sha256 && (shaCounts.get(`${loc}::${s.sha256}`) || 0) > 1;
-      if (titleHit || shaHit) dupes.add(s.id);
+      if (titleHit || shaHit) {
+        songDupes.add(s.id);
+        combined.add(s.id);
+      }
+
+      const sName = normStudentName(s.student_name || s.studentName);
+      const digits = normPhoneDigits(s.phone);
+      const nameHit = sName && (studentNameCounts.get(`${loc}::${sName}`) || 0) > 1;
+      const phoneHit = digits.length >= 8 && (phoneCounts.get(`${loc}::${digits}`) || 0) > 1;
+      if (nameHit || phoneHit) {
+        studentDupes.add(s.id);
+        combined.add(s.id);
+      }
     });
-    return dupes;
+
+    return { duplicateIds: songDupes, duplicateStudentIds: studentDupes, allDuplicateIds: combined };
   }, [submissions]);
 
   const locationCounts = useMemo(() => {
@@ -266,10 +306,10 @@ export default function AdminPanel() {
       total,
       reviewed,
       pending,
-      duplicates: duplicateIds.size,
+      duplicates: allDuplicateIds.size,
       totalBytes,
     };
-  }, [submissions, duplicateIds]);
+  }, [submissions, allDuplicateIds]);
 
   const filteredSubmissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -277,7 +317,7 @@ export default function AdminPanel() {
       if (locationFilter !== 'all' && s.location !== locationFilter) return false;
       if (reviewFilter === 'pending' && s.reviewed) return false;
       if (reviewFilter === 'reviewed' && !s.reviewed) return false;
-      if (reviewFilter === 'duplicates' && !duplicateIds.has(s.id)) return false;
+      if (reviewFilter === 'duplicates' && !allDuplicateIds.has(s.id)) return false;
       if (!q) return true;
       return [
         s.student_name || s.studentName,
@@ -337,7 +377,7 @@ export default function AdminPanel() {
         new Date(b.created_at || b.submittedAt || b.createdAt || 0) -
         new Date(a.created_at || a.submittedAt || a.createdAt || 0)
     );
-  }, [submissions, searchQuery, locationFilter, reviewFilter, sortBy, siteSettings.ceremonyOrders]);
+  }, [submissions, searchQuery, locationFilter, reviewFilter, sortBy, siteSettings.ceremonyOrders, allDuplicateIds]);
 
   const handleTogglePlay = async (item) => {
     if (playingId === item.id) {
@@ -1116,6 +1156,7 @@ export default function AdminPanel() {
           togglingReviewId={togglingReviewId}
           deletingId={deletingId}
           duplicateIds={duplicateIds}
+          duplicateStudentIds={duplicateStudentIds}
           onTogglePlay={handleTogglePlay}
           onOpenTrimmer={(item) => setTrimmingSubmission(item)}
           onDownloadSingle={handleDownloadSingle}
