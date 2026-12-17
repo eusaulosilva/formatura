@@ -2,9 +2,27 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { APP_CONFIG } from './config.js';
 import StudentForm from './components/StudentForm.jsx';
 
+import {
+  hardReloadWithoutStaleCache,
+  isChunkLoadError,
+  tryAutoRecoverChunkError,
+} from './utils/chunkRecovery.js';
+
+function lazyWithRetry(importer) {
+  return lazy(() =>
+    importer().catch((err) => {
+      if (isChunkLoadError(err) && tryAutoRecoverChunkError()) {
+        // Mantém o estado de "Carregando painel..." enquanto o navegador recarrega a versão nova
+        return new Promise(() => {});
+      }
+      throw err;
+    })
+  );
+}
+
 // Carrega o Painel Admin (e JSZip) apenas quando alguém acessa #/admin,
 // deixando o carregamento do formulário público muito mais leve no celular.
-const AdminPanel = lazy(() => import('./components/AdminPanel.jsx'));
+const AdminPanel = lazyWithRetry(() => import('./components/AdminPanel.jsx'));
 
 function detectRoute() {
   const hash = window.location.hash.replace(/^#/, '');
@@ -25,6 +43,12 @@ class AppErrorBoundary extends React.Component {
     return { hasError: true, message: error?.message || '' };
   }
 
+  componentDidCatch(error) {
+    if (isChunkLoadError(error)) {
+      tryAutoRecoverChunkError();
+    }
+  }
+
   render() {
     if (this.state.hasError) {
       return (
@@ -38,10 +62,23 @@ class AppErrorBoundary extends React.Component {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => window.location.reload()}
+                onClick={() => hardReloadWithoutStaleCache()}
               >
                 Recarregar página
               </button>
+              {this.state.message && (
+                <p
+                  style={{
+                    marginTop: '1rem',
+                    marginBottom: 0,
+                    color: '#64748b',
+                    fontSize: '0.72rem',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  Detalhe técnico: {this.state.message}
+                </p>
+              )}
             </div>
           </div>
         </div>
