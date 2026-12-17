@@ -27,10 +27,12 @@ self.addEventListener('fetch', (event) => {
 
   const isNavigate = req.mode === 'navigate';
   const isAssetPath = url.pathname.startsWith('/assets/');
-  const fetchReq = isNavigate ? new Request(req, { cache: 'no-cache' }) : req;
+  const fetchPromise = isNavigate
+    ? fetch(url.href, { cache: 'no-cache', credentials: 'same-origin' })
+    : fetch(req);
 
   event.respondWith(
-    fetch(fetchReq)
+    fetchPromise
       .then((networkResp) => {
         if (networkResp && networkResp.ok && networkResp.type === 'basic') {
           const contentType = (networkResp.headers.get('content-type') || '').toLowerCase();

@@ -564,7 +564,7 @@ export default function WhatsAppTemplatesModal({
                       className="btn btn-whatsapp btn-sm"
                     >
                       <Send size={13} />
-                      <span>Enviar p/ {selectedStudent.student_name.split(' ')[0]}</span>
+                      <span>Enviar p/ {String(selectedStudent.student_name || 'formando').split(' ')[0]}</span>
                     </a>
                   </div>
                 </div>

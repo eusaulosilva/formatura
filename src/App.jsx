@@ -2,45 +2,11 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { APP_CONFIG } from './config.js';
 import StudentForm from './components/StudentForm.jsx';
 
-const CHUNK_RELOAD_KEY = 'formatura_chunk_reload_at';
-
-function isChunkLoadError(error) {
-  const msg = String(error?.message || error || '').toLowerCase();
-  return (
-    msg.includes('failed to fetch dynamically imported module') ||
-    msg.includes('importing a module script failed') ||
-    msg.includes('error loading dynamically imported module') ||
-    msg.includes('chunkloaderror') ||
-    msg.includes('loading chunk') ||
-    msg.includes('mime type')
-  );
-}
-
-async function hardReloadWithoutStaleCache() {
-  try {
-    if ('caches' in window) {
-      const keys = await window.caches.keys();
-      await Promise.all(keys.map((k) => window.caches.delete(k)));
-    }
-  } catch {
-    // ignora
-  }
-  window.location.reload();
-}
-
-function tryAutoRecoverChunkError() {
-  try {
-    const now = Date.now();
-    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
-    // Evita loop infinito caso o usuário esteja sem internet (máx. 1 reload automático a cada 15s)
-    if (last && now - last < 15000) return false;
-    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
-  } catch {
-    return false;
-  }
-  hardReloadWithoutStaleCache();
-  return true;
-}
+import {
+  hardReloadWithoutStaleCache,
+  isChunkLoadError,
+  tryAutoRecoverChunkError,
+} from './utils/chunkRecovery.js';
 
 function lazyWithRetry(importer) {
   return lazy(() =>

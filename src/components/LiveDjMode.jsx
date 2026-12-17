@@ -223,7 +223,9 @@ export default function LiveDjMode({
           String(item.location || '').toLowerCase() === selectedLocation.toLowerCase()
         );
       })
-      .sort((a, b) => a.student_name.localeCompare(b.student_name, 'pt-BR'));
+      .sort((a, b) =>
+        String(a.student_name || '').localeCompare(String(b.student_name || ''), 'pt-BR')
+      );
   }, [submissions, selectedLocation]);
 
   // Lista ordenada conforme o modo escolhido (Alfabética A-Z vs Roteiro do Cerimonial)
@@ -239,7 +241,7 @@ export default function LiveDjMode({
       const ia = indexMap.has(a.id) ? indexMap.get(a.id) : 999999;
       const ib = indexMap.has(b.id) ? indexMap.get(b.id) : 999999;
       if (ia !== ib) return ia - ib;
-      return a.student_name.localeCompare(b.student_name, 'pt-BR');
+      return String(a.student_name || '').localeCompare(String(b.student_name || ''), 'pt-BR');
     });
   }, [scopedAlphaList, queueMode, customOrders, scopeKey]);
 
@@ -248,8 +250,8 @@ export default function LiveDjMode({
     if (!q) return orderedScopedList;
     return orderedScopedList.filter(
       (item) =>
-        item.student_name.toLowerCase().includes(q) ||
-        item.download_filename.toLowerCase().includes(q)
+        String(item.student_name || '').toLowerCase().includes(q) ||
+        String(item.download_filename || '').toLowerCase().includes(q)
     );
   }, [orderedScopedList, search]);
 
