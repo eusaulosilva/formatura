@@ -686,7 +686,13 @@ export default function LiveDjMode({
     return queue[(idx + 1) % queue.length] || null;
   }, [queue, currentTrack]);
 
+  const nextUpIndex = useMemo(() => {
+    if (!nextUpTrack) return -1;
+    return queue.findIndex((item) => item.id === nextUpTrack.id);
+  }, [queue, nextUpTrack]);
+
   const nextUpStartText = normalizeStartTimeDisplay(nextUpTrack?.start_time);
+  const remainingSeconds = Math.max(0, (duration || 0) - (currentTime || 0));
 
   const hasUnsavedCloudOrder = useMemo(() => {
     const normalizeMap = (obj) => {
@@ -808,224 +814,229 @@ export default function LiveDjMode({
       {djError && <div className="alert alert-error">{djError}</div>}
       {cloudOrderNotice && <div className="alert alert-success">{cloudOrderNotice}</div>}
 
-      {/* DECK PRINCIPAL DE REPRODUÇÃO */}
+      {/* DECK PRINCIPAL DE REPRODUÇÃO (CONSOLE AO VIVO) */}
       <section className="dj-deck">
-        <div className="dj-deck-header">
-          <div>
-            <div className="dj-deck-kicker">
-              {currentTrack ? (isPlaying ? '● TOCANDO AGORA' : '● PAUSADA') : 'AGUARDANDO SELEÇÃO'}
-            </div>
-            <div className="dj-deck-title">
-              {currentTrack ? currentTrack.student_name : 'Clique em um formando abaixo para tocar'}
-            </div>
-            {currentTrack && (
-              <div className="dj-deck-sub">
-                <span>{currentTrack.location}</span>
-                <span>•</span>
-                <span>{currentTrack.download_filename}</span>
-                {currentStartText && (
-                  <>
-                    <span>•</span>
-                    <span className="start-time-badge">
-                      <Scissors size={11} />
-                      Entrada em {currentStartText}
-                    </span>
-                  </>
+        <div className="dj-deck-body">
+          <div className="dj-deck-header">
+            <div className="dj-deck-identity">
+              <div className="dj-status-row">
+                <span
+                  className={`dj-on-air-badge ${
+                    currentTrack ? (isPlaying ? 'is-live' : 'is-paused') : 'is-idle'
+                  }`}
+                >
+                  <span className="dj-pulse-dot" aria-hidden="true" />
+                  <span>
+                    {currentTrack ? (isPlaying ? 'NO AR • TOCANDO' : 'EM PAUSA') : 'AGUARDANDO SELEÇÃO'}
+                  </span>
+                </span>
+                {currentTrack?.location && (
+                  <span className="dj-loc-tag">{currentTrack.location}</span>
+                )}
+                {currentTrack && currentStartText && (
+                  <span className="start-time-badge">
+                    <Scissors size={11} />
+                    Entrada em {currentStartText}
+                  </span>
                 )}
               </div>
-            )}
+
+              <div className="dj-deck-title">
+                {currentTrack ? currentTrack.student_name : 'Clique em um formando abaixo para tocar'}
+              </div>
+
+              {currentTrack && (
+                <div className="dj-deck-file">{currentTrack.download_filename}</div>
+              )}
+            </div>
+
+            <div className="dj-volume-box">
+              {volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.02"
+                value={volume}
+                aria-label="Volume"
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setVolume(v);
+                  if (audioRef.current && !isFading) {
+                    audioRef.current.volume = v;
+                  }
+                }}
+              />
+              <span className="dj-volume-pct">{Math.round(volume * 100)}%</span>
+            </div>
           </div>
 
-          <div className="dj-volume-box">
-            {volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          {/* Linha do tempo com tempo decorrido e restante */}
+          <div className="dj-timeline-box">
+            <div className="dj-timeline-meta">
+              <span className="dj-time-elapsed">{formatDuration(currentTime)}</span>
+              <span className="dj-time-remaining">
+                {duration > 0
+                  ? `Restam -${formatDuration(remainingSeconds)} • Total ${formatDuration(duration)}`
+                  : '00:00'}
+              </span>
+            </div>
             <input
               type="range"
+              className="dj-scrub-slider"
               min="0"
-              max="1"
-              step="0.02"
-              value={volume}
-              aria-label="Volume"
+              max={duration || 1}
+              step="0.5"
+              value={Math.min(currentTime, duration || 1)}
+              disabled={!currentTrack}
+              aria-label="Progresso da música"
               onChange={(e) => {
-                const v = Number(e.target.value);
-                setVolume(v);
-                if (audioRef.current && !isFading) {
-                  audioRef.current.volume = v;
-                }
+                const t = Number(e.target.value);
+                setCurrentTime(t);
+                if (audioRef.current) audioRef.current.currentTime = t;
               }}
             />
           </div>
-        </div>
 
-        {/* Barra de progresso do áudio */}
-        <div className="dj-scrub-row">
-          <span className="dj-time">{formatDuration(currentTime)}</span>
-          <input
-            type="range"
-            className="dj-scrub-slider"
-            min="0"
-            max={duration || 1}
-            step="0.5"
-            value={Math.min(currentTime, duration || 1)}
-            disabled={!currentTrack}
-            onChange={(e) => {
-              const t = Number(e.target.value);
-              setCurrentTime(t);
-              if (audioRef.current) audioRef.current.currentTime = t;
-            }}
-          />
-          <span className="dj-time">{formatDuration(duration)}</span>
-        </div>
-
-        {/* Destaque visual: A seguir / Próximo formando a entrar */}
-        {nextUpTrack && nextUpTrack.id !== currentTrack?.id && (
-          <div className="dj-up-next-card">
-            <div className="dj-up-next-info">
-              <span className="dj-up-next-kicker">A SEGUIR • PRÓXIMO A ENTRAR</span>
-              <span className="dj-up-next-name">{nextUpTrack.student_name}</span>
-              <div className="dj-up-next-meta">
-                <span>{nextUpTrack.location}</span>
-                <span>•</span>
-                <span>{nextUpStartText ? `Início em ${nextUpStartText}` : 'Do início (00:00)'}</span>
-                {cachedIds.has(nextUpTrack.id) && (
-                  <>
-                    <span>•</span>
-                    <span className="dj-ready-tag">💾 Offline</span>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="dj-up-next-actions">
-              {currentTrack && isPlaying && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={isFading}
-                  onClick={() => handleFadeToNext(1800)}
-                  title="Abaixa suavemente a música atual (1,8s) e já inicia o próximo formando"
-                >
-                  <SkipForward size={14} />
-                  <span>{isFading ? 'Transicionando...' : 'Fade + Próxima'}</span>
-                </button>
-              )}
+          {/* Barra de transporte unificada */}
+          <div className="dj-transport-dock">
+            <div className="dj-transport-group">
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => playSubmission(nextUpTrack)}
+                className="dj-t-btn dj-t-btn-icon"
+                disabled={queue.length === 0}
+                onClick={handlePlayPrev}
+                title="Formando anterior na fila (Seta ←)"
+                aria-label="Formando anterior"
               >
-                <Play size={14} />
-                <span>Disparar agora</span>
+                <SkipBack size={16} />
+              </button>
+
+              <button
+                type="button"
+                className="dj-t-btn dj-t-btn-play"
+                disabled={!currentTrack}
+                onClick={togglePlayPause}
+              >
+                {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+                <span>{isPlaying ? 'Pausar' : 'Continuar'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="dj-t-btn dj-t-btn-icon"
+                disabled={queue.length === 0}
+                onClick={handlePlayNext}
+                title="Próximo formando na fila (Seta →)"
+                aria-label="Próximo formando"
+              >
+                <SkipForward size={16} />
+              </button>
+            </div>
+
+            <div className="dj-transport-group">
+              <button
+                type="button"
+                className="dj-t-btn"
+                disabled={!currentTrack}
+                onClick={handleRestartAtStartPoint}
+                title={
+                  currentStartText
+                    ? `Voltar ao ponto de início (${currentStartText})`
+                    : 'Voltar para o início (00:00)'
+                }
+              >
+                <RotateCcw size={15} />
+                <span>{currentStartText ? `Reiniciar (${currentStartText})` : 'Reiniciar'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="dj-t-btn dj-t-btn-stop"
+                disabled={!currentTrack}
+                onClick={handleStop}
+                title="Parar reprodução (Esc)"
+              >
+                <Square size={14} />
+                <span>Parar</span>
               </button>
             </div>
           </div>
-        )}
 
-        {/* Controles grandes para o DJ */}
-        <div className="dj-controls">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!currentTrack}
-            onClick={togglePlayPause}
-          >
-            {isPlaying ? <Pause size={18} /> : <Play size={18} />}
-            <span>{isPlaying ? 'Pausar' : 'Continuar'}</span>
-          </button>
+          {/* Faixa Cue: Próximo formando a entrar */}
+          {nextUpTrack && nextUpTrack.id !== currentTrack?.id && (
+            <div className="dj-cue-strip">
+              <div className="dj-cue-left">
+                <span className="dj-cue-num">
+                  {String(nextUpIndex >= 0 ? nextUpIndex + 1 : 1).padStart(2, '0')}
+                </span>
+                <div className="dj-cue-info">
+                  <span className="dj-cue-kicker">Próximo a entrar</span>
+                  <span className="dj-cue-name">{nextUpTrack.student_name}</span>
+                  <div className="dj-cue-meta">
+                    <span>{nextUpTrack.location}</span>
+                    <span className="dj-cue-pill start">
+                      ▶ {nextUpStartText || '00:00'}
+                    </span>
+                    {cachedIds.has(nextUpTrack.id) && (
+                      <span className="dj-cue-pill offline">✓ Offline</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="dj-btn-cue-fire"
+                onClick={() => playSubmission(nextUpTrack)}
+              >
+                <Play size={14} />
+                <span>Disparar próxima</span>
+              </button>
+            </div>
+          )}
+        </div>
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={!currentTrack || !isPlaying || isFading}
-            onClick={() => handleFadeOut(2500)}
-          >
-            <VolumeX size={16} />
-            <span>{isFading ? 'Abaixando som...' : 'Fade Out Suave (2,5s)'}</span>
-          </button>
+        {/* Rodapé DSP com LEDs de processamento de áudio */}
+        <div className="dj-dsp-bar">
+          <div className="dj-dsp-toggles">
+            <span className="dj-dsp-title">Áudio</span>
+            <button
+              type="button"
+              className={`dj-led-toggle ${fadeInEnabled ? 'active' : ''}`}
+              aria-pressed={fadeInEnabled}
+              title="Sobe o volume suavemente em 0,8s quando a música começa no meio (ex.: 01:15)"
+              onClick={() => setFadeInEnabled((prev) => !prev)}
+            >
+              <span className="dj-led-dot" aria-hidden="true" />
+              <span>Fade-in</span>
+            </button>
 
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={!nextUpTrack || nextUpTrack.id === currentTrack?.id || isFading}
-            onClick={() => handleFadeToNext(1800)}
-            title="Abaixa suavemente a faixa atual e já inicia o próximo formando da fila"
-          >
-            <SkipForward size={16} />
-            <span>Fade + Próxima</span>
-          </button>
+            <button
+              type="button"
+              className={`dj-led-toggle gold ${loopEnabled ? 'active' : ''}`}
+              aria-pressed={loopEnabled}
+              title="Repetir automaticamente a música ao chegar no final (atalho: L)"
+              onClick={() => setLoopEnabled((prev) => !prev)}
+            >
+              <span className="dj-led-dot" aria-hidden="true" />
+              <span>Loop</span>
+            </button>
 
-          <button
-            type="button"
-            className={`btn ${fadeInEnabled ? 'btn-reviewed' : 'btn-secondary'}`}
-            aria-pressed={fadeInEnabled}
-            title="Sobe o volume suavemente em 0,8s quando a música começa no meio (ex.: 01:15)"
-            onClick={() => setFadeInEnabled((prev) => !prev)}
-          >
-            <Sparkles size={15} />
-            <span>{fadeInEnabled ? 'Fade-in: Ligado' : 'Fade-in: Off'}</span>
-          </button>
+            <button
+              type="button"
+              className={`dj-led-toggle ${autoVolumeEnabled ? 'active' : ''}`}
+              aria-pressed={autoVolumeEnabled}
+              title="Nivela músicas baixas e segura picos fortes automaticamente (atalho: N)"
+              onClick={() => setAutoVolumeEnabled((prev) => !prev)}
+            >
+              <span className="dj-led-dot" aria-hidden="true" />
+              <span>Auto-Volume</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className={`btn ${loopEnabled ? 'btn-playing' : 'btn-secondary'}`}
-            aria-pressed={loopEnabled}
-            title="Repetir automaticamente a música ao chegar no final (atalho: L)"
-            onClick={() => setLoopEnabled((prev) => !prev)}
-          >
-            <Repeat size={16} />
-            <span>{loopEnabled ? 'Loop: Ligado' : 'Loop: Desligado'}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`btn ${autoVolumeEnabled ? 'btn-reviewed' : 'btn-secondary'}`}
-            aria-pressed={autoVolumeEnabled}
-            title="Nivela músicas baixas e segura picos fortes automaticamente (atalho: N)"
-            onClick={() => setAutoVolumeEnabled((prev) => !prev)}
-          >
-            <Sliders size={15} />
-            <span>{autoVolumeEnabled ? 'Auto-Volume: Ligado' : 'Auto-Volume: Off'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={!currentTrack}
-            onClick={handleRestartAtStartPoint}
-          >
-            <RotateCcw size={16} />
-            <span>{currentStartText ? `Reiniciar em ${currentStartText}` : 'Reiniciar (00:00)'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-danger"
-            disabled={!currentTrack}
-            onClick={handleStop}
-          >
-            <Square size={15} />
-            <span>Parar</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={queue.length === 0}
-            onClick={handlePlayPrev}
-            title="Formando anterior na fila (Seta ←)"
-          >
-            <SkipBack size={16} />
-            <span>Anterior</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={queue.length === 0}
-            onClick={handlePlayNext}
-            title="Próximo formando na fila (Seta →)"
-          >
-            <SkipForward size={16} />
-            <span>Próximo (→)</span>
-          </button>
+          <span className="dj-kbd-hint">
+            <kbd>Espaço</kbd> Play/Pause • <kbd>←</kbd> <kbd>→</kbd> Trocar
+          </span>
         </div>
       </section>
 
