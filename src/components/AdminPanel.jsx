@@ -61,6 +61,13 @@ import WhatsAppTemplatesModal from './admin/WhatsAppTemplatesModal.jsx';
 import AdminSettingsModal from './admin/AdminSettingsModal.jsx';
 import EditSubmissionModal from './admin/EditSubmissionModal.jsx';
 import CloseSubmissionsModal from './admin/CloseSubmissionsModal.jsx';
+import {
+  getLinkedSubmissions,
+  loadManualDuplicateLinks,
+  saveManualDuplicateLinks,
+  setLinksForSubmission,
+} from '../utils/manualDuplicates.js';
+import ManualDuplicateModal from './admin/ManualDuplicateModal.jsx';
 import ClearAllModal from './admin/ClearAllModal.jsx';
 
 function triggerFileDownload(blob, filename) {
@@ -124,6 +131,8 @@ export default function AdminPanel() {
   const [savingCloseStatus, setSavingCloseStatus] = useState(false);
   const [showClearAllModal, setShowClearAllModal] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
+  const [manualDuplicateLinks, setManualDuplicateLinks] = useState(loadManualDuplicateLinks);
+  const [manualDupTarget, setManualDupTarget] = useState(null);
 
   const serviceMode = getServiceMode();
   const toastTimerRef = useRef(null);
@@ -279,10 +288,14 @@ export default function AdminPanel() {
         studentDupes.add(s.id);
         combined.add(s.id);
       }
+
+      if (getLinkedSubmissions(manualDuplicateLinks, s.id, submissions).length > 0) {
+        combined.add(s.id);
+      }
     });
 
     return { duplicateIds: songDupes, duplicateStudentIds: studentDupes, allDuplicateIds: combined };
-  }, [submissions]);
+  }, [submissions, manualDuplicateLinks]);
 
   const locationCounts = useMemo(() => {
     const map = {};
@@ -887,6 +900,35 @@ export default function AdminPanel() {
     return saved;
   };
 
+  const handleSaveManualDuplicates = (submission, targetIds) => {
+    if (!submission) return;
+    setManualDuplicateLinks((prev) => {
+      const next = setLinksForSubmission(prev, submission.id, targetIds);
+      saveManualDuplicateLinks(next);
+      return next;
+    });
+    setManualDupTarget(null);
+    if (Array.isArray(targetIds) && targetIds.length > 0) {
+      showToast(
+        `Música marcada como repetida com ${targetIds.length} ${targetIds.length === 1 ? 'formando' : 'formandos'}.`
+      );
+    } else {
+      showToast('Marcação de música repetida removida.');
+    }
+  };
+
+  const manualDuplicateModal = (
+    <ManualDuplicateModal
+      submission={manualDupTarget}
+      allSubmissions={submissions}
+      initialLinkedIds={
+        manualDupTarget ? manualDuplicateLinks[String(manualDupTarget.id)] || [] : []
+      }
+      onClose={() => setManualDupTarget(null)}
+      onSave={handleSaveManualDuplicates}
+    />
+  );
+
   if (checkingSession) {
     return (
       <div className="page-wrapper">
@@ -916,16 +958,26 @@ export default function AdminPanel() {
 
   if (showDjMode) {
     return (
-      <LiveDjMode
-        submissions={submissions}
-        allLocations={availableLocations}
-        initialLocation={locationFilter === 'all' ? 'ALL' : locationFilter}
-        eventName={siteSettings.eventName || APP_CONFIG.eventName}
-        logoUrl={siteSettings.logoUrl || ''}
-        savedCeremonyOrders={siteSettings.ceremonyOrders || {}}
-        onSaveCeremonyOrders={handleSaveCeremonyOrders}
-        onClose={() => setShowDjMode(false)}
-      />
+      <>
+        <LiveDjMode
+          submissions={submissions}
+          allLocations={availableLocations}
+          initialLocation={locationFilter === 'all' ? 'ALL' : locationFilter}
+          eventName={siteSettings.eventName || APP_CONFIG.eventName}
+          logoUrl={siteSettings.logoUrl || ''}
+          savedCeremonyOrders={siteSettings.ceremonyOrders || {}}
+          onSaveCeremonyOrders={handleSaveCeremonyOrders}
+          manualDuplicateLinks={manualDuplicateLinks}
+          onOpenManualDuplicate={(item) => setManualDupTarget(item)}
+          onClose={() => setShowDjMode(false)}
+        />
+        {manualDuplicateModal}
+        {toastMessage && (
+          <div className="admin-toast" role="status" aria-live="polite">
+            {toastMessage}
+          </div>
+        )}
+      </>
     );
   }
 
@@ -1150,6 +1202,7 @@ export default function AdminPanel() {
 
         <SubmissionsTable
           items={filteredSubmissions}
+          allSubmissions={submissions}
           eventName={siteSettings.eventName}
           playingId={playingId}
           audioLoadingId={audioLoadingId}
@@ -1157,10 +1210,12 @@ export default function AdminPanel() {
           deletingId={deletingId}
           duplicateIds={duplicateIds}
           duplicateStudentIds={duplicateStudentIds}
+          manualDuplicateLinks={manualDuplicateLinks}
           onTogglePlay={handleTogglePlay}
           onOpenTrimmer={(item) => setTrimmingSubmission(item)}
           onDownloadSingle={handleDownloadSingle}
           onToggleReviewed={handleToggleReviewed}
+          onOpenManualDuplicate={(item) => setManualDupTarget(item)}
           onOpenEdit={(item) => setEditingSubmission(item)}
           onDelete={handleDelete}
         />
@@ -1234,6 +1289,8 @@ export default function AdminPanel() {
         onSave={handleSaveEdit}
         saving={savingEdit}
       />
+
+      {manualDuplicateModal}
 
       <ClassChecklistModal
         isOpen={showChecklistModal}
