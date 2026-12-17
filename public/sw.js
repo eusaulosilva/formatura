@@ -1,6 +1,6 @@
 // Service Worker seguro (Network-First com fallback offline apenas para arquivos estáticos do próprio app)
 // Nunca faz cache de requisições ao Google Apps Script, Google Drive ou domínios externos.
-const CACHE_NAME = 'formatura-shell-v2';
+const CACHE_NAME = 'formatura-shell-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -25,19 +25,27 @@ self.addEventListener('fetch', (event) => {
   // Só intercepta arquivos da própria origem (nunca Apps Script / Drive / APIs externas)
   if (url.origin !== self.location.origin) return;
 
+  const isNavigate = req.mode === 'navigate';
+  const isAssetPath = url.pathname.startsWith('/assets/');
+  const fetchReq = isNavigate ? new Request(req, { cache: 'no-cache' }) : req;
+
   event.respondWith(
-    fetch(req)
+    fetch(fetchReq)
       .then((networkResp) => {
         if (networkResp && networkResp.ok && networkResp.type === 'basic') {
-          const copy = networkResp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          const contentType = (networkResp.headers.get('content-type') || '').toLowerCase();
+          // Nunca faz cache de HTML servido por engano em URLs /assets/*.js ou *.css
+          if (!isAssetPath || !contentType.includes('text/html')) {
+            const copy = networkResp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
         }
         return networkResp;
       })
       .catch(async () => {
         const cached = await caches.match(req);
         if (cached) return cached;
-        if (req.mode === 'navigate') {
+        if (isNavigate) {
           return (await caches.match('/index.html')) || (await caches.match('/'));
         }
         return Response.error();

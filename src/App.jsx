@@ -2,9 +2,61 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { APP_CONFIG } from './config.js';
 import StudentForm from './components/StudentForm.jsx';
 
+const CHUNK_RELOAD_KEY = 'formatura_chunk_reload_at';
+
+function isChunkLoadError(error) {
+  const msg = String(error?.message || error || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('chunkloaderror') ||
+    msg.includes('loading chunk') ||
+    msg.includes('mime type')
+  );
+}
+
+async function hardReloadWithoutStaleCache() {
+  try {
+    if ('caches' in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(keys.map((k) => window.caches.delete(k)));
+    }
+  } catch {
+    // ignora
+  }
+  window.location.reload();
+}
+
+function tryAutoRecoverChunkError() {
+  try {
+    const now = Date.now();
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+    // Evita loop infinito caso o usuário esteja sem internet (máx. 1 reload automático a cada 15s)
+    if (last && now - last < 15000) return false;
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+  } catch {
+    return false;
+  }
+  hardReloadWithoutStaleCache();
+  return true;
+}
+
+function lazyWithRetry(importer) {
+  return lazy(() =>
+    importer().catch((err) => {
+      if (isChunkLoadError(err) && tryAutoRecoverChunkError()) {
+        // Mantém o estado de "Carregando painel..." enquanto o navegador recarrega a versão nova
+        return new Promise(() => {});
+      }
+      throw err;
+    })
+  );
+}
+
 // Carrega o Painel Admin (e JSZip) apenas quando alguém acessa #/admin,
 // deixando o carregamento do formulário público muito mais leve no celular.
-const AdminPanel = lazy(() => import('./components/AdminPanel.jsx'));
+const AdminPanel = lazyWithRetry(() => import('./components/AdminPanel.jsx'));
 
 function detectRoute() {
   const hash = window.location.hash.replace(/^#/, '');
@@ -25,6 +77,12 @@ class AppErrorBoundary extends React.Component {
     return { hasError: true, message: error?.message || '' };
   }
 
+  componentDidCatch(error) {
+    if (isChunkLoadError(error)) {
+      tryAutoRecoverChunkError();
+    }
+  }
+
   render() {
     if (this.state.hasError) {
       return (
@@ -38,10 +96,23 @@ class AppErrorBoundary extends React.Component {
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => window.location.reload()}
+                onClick={() => hardReloadWithoutStaleCache()}
               >
                 Recarregar página
               </button>
+              {this.state.message && (
+                <p
+                  style={{
+                    marginTop: '1rem',
+                    marginBottom: 0,
+                    color: '#64748b',
+                    fontSize: '0.72rem',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  Detalhe técnico: {this.state.message}
+                </p>
+              )}
             </div>
           </div>
         </div>
