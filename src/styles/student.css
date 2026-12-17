@@ -540,13 +540,18 @@
   justify-content: center;
   gap: 7px;
   padding: 10px 17px;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   border: 1px solid transparent;
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.12s ease, opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+  transition:
+    transform 0.1s ease,
+    opacity 0.18s ease,
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -555,37 +560,46 @@
   text-decoration: none;
 }
 
+.btn:focus-visible {
+  outline: 2px solid rgba(230, 184, 92, 0.6);
+  outline-offset: 2px;
+}
+
 .btn:disabled {
-  opacity: 0.52;
+  opacity: 0.48;
   cursor: not-allowed;
   transform: none;
+  box-shadow: none;
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(1px) scale(0.985);
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--gold) 0%, var(--gold-bright) 100%);
-  color: #161208;
-  box-shadow: 0 6px 20px rgba(230, 184, 92, 0.22);
+  background: #f0c25d;
+  border-color: transparent;
+  color: #111622;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(240, 194, 93, 0.22);
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  color: #161208;
+  background: #f6d178;
+  color: #0b0f19;
+  box-shadow: 0 6px 20px rgba(240, 194, 93, 0.3);
 }
 
 .btn-secondary {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.11);
   color: var(--text-primary);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.24);
-  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
 }
 
 .btn-playing {
@@ -605,30 +619,32 @@
 }
 
 .btn-danger {
-  background: var(--danger-bg);
-  border-color: rgba(248, 113, 113, 0.3);
+  background: rgba(248, 113, 113, 0.08);
+  border-color: rgba(248, 113, 113, 0.25);
   color: #fca5a5;
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.22);
+  background: rgba(248, 113, 113, 0.18);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
 }
 
 .btn-ghost {
   background: transparent;
   color: var(--text-secondary);
-  padding: 8px 10px;
+  padding: 8px 11px;
 }
 
 .btn-ghost:hover:not(:disabled) {
   color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .btn-sm {
-  padding: 6px 12px;
+  padding: 7px 13px;
   font-size: 0.81rem;
-  border-radius: 8px;
+  border-radius: 9px;
 }
 
 .btn-icon {
