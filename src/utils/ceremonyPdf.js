@@ -11,6 +11,7 @@ import {
   buildProtocolCode,
   formatDateBR,
   formatDeadlineWhatsApp,
+  formatPortugueseTitleCase,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
   slugify,
@@ -541,7 +542,7 @@ export function buildCeremonyPdfBytes({
         col.align === 'center' ? col.x + col.w / 2 : col.x + 6;
       page.text(col.label, textX, cursorY + 13.8, {
         font: 'F2',
-        size: 7.2,
+        size: 7.5,
         color: '#f8fafc',
         align: col.align,
       });
@@ -581,21 +582,21 @@ export function buildCeremonyPdfBytes({
       const titleX = MARGIN_X + emblemSize + 11;
       page.text(kicker, titleX, cursorY + 8, {
         font: 'F2',
-        size: 7.1,
+        size: 7.5,
         color: '#a16207',
       });
-      page.text(truncateText(cleanEvent, 290, 18.5, 'F3'), titleX, cursorY + 25.5, {
-        font: 'F3',
-        size: 18.5,
+      page.text(truncateText(cleanEvent, 290, 18, 'F2'), titleX, cursorY + 25.5, {
+        font: 'F2',
+        size: 18,
         color: '#0f172a',
       });
       page.text(
-        truncateText(`${orderLabel} • ${countLabel}`, 310, 8.3, 'F1'),
+        truncateText(`${orderLabel} • ${countLabel}`, 310, 8.5, 'F1'),
         titleX,
         cursorY + 37,
         {
           font: 'F1',
-          size: 8.3,
+          size: 8.5,
           color: '#475569',
         }
       );
@@ -619,7 +620,7 @@ export function buildCeremonyPdfBytes({
 
       page.text(`Gerado em ${generatedLabel}`, MARGIN_X + CONTENT_W, cursorY + 33.5, {
         font: 'F1',
-        size: 7.4,
+        size: 7,
         color: '#64748b',
         align: 'right',
       });
@@ -641,7 +642,7 @@ export function buildCeremonyPdfBytes({
       );
       page.text('Continuação do roteiro', MARGIN_X + CONTENT_W, cursorY + 9, {
         font: 'F1',
-        size: 7.8,
+        size: 7.5,
         color: '#64748b',
         align: 'right',
       });
@@ -660,7 +661,7 @@ export function buildCeremonyPdfBytes({
     page.fillRect(MARGIN_X, cursorY, CONTENT_W, emptyH, '#ffffff');
     page.text('Nenhum formando listado para este roteiro.', MARGIN_X + CONTENT_W / 2, cursorY + 22, {
       font: 'F1',
-      size: 9.5,
+      size: 8.5,
       color: '#64748b',
       align: 'center',
     });
@@ -668,28 +669,34 @@ export function buildCeremonyPdfBytes({
   } else {
     items.forEach((item, idx) => {
       const orderNum = String(idx + 1).padStart(2, '0');
-      const studentName = sanitizeVisibleText(item.student_name || item.studentName || 'Formando(a)');
+      const rawStudentName = sanitizeVisibleText(
+        item.student_name || item.studentName || 'Formando(a)'
+      );
+      const studentName = formatPortugueseTitleCase(rawStudentName) || rawStudentName;
       const protocol = sanitizeVisibleText(item.protocol || buildProtocolCode(item.id));
       const location = sanitizeVisibleText(item.location || '—');
       const rawFile = sanitizeVisibleText(
         item.download_filename || item.original_filename || item.songTitle || 'Áudio enviado'
       );
-      const cleanSongName = sanitizeVisibleText(stripFileExtension(rawFile) || rawFile);
+      const rawBaseName = sanitizeVisibleText(stripFileExtension(rawFile) || rawFile);
+      const cleanSongName = formatPortugueseTitleCase(rawBaseName) || rawBaseName;
+      const extMatch = String(rawFile).match(/(\.[a-z0-9]{2,5})$/i);
+      const formattedFileName = extMatch ? `${cleanSongName}${extMatch[1].toLowerCase()}` : '';
       const startDisp = normalizeStartTimeDisplay(item.start_time || item.startTime) || '00:00';
       const hasCustomStart = startDisp !== '00:00';
       const durDisp =
         normalizeDurationDisplay(item.duration_formatted || item.durationFormatted) || '—';
       const isReviewed = Boolean(item.reviewed);
 
-      // Calcula quebra de linhas para altura dinâmica sem cortes
+      // Calcula quebra de linhas para altura dinâmica sem cortes (tamanho uniforme 8.5pt)
       const studentCol = colByKey.student;
       const songCol = colByKey.song;
-      const studentLines = wrapText(studentName, studentCol.w - 12, 8.8, 'F2', 3);
-      const songLines = wrapText(cleanSongName, songCol.w - 12, 8.3, 'F2', 2);
-      const showSubFile = rawFile && rawFile !== cleanSongName;
+      const studentLines = wrapText(studentName, studentCol.w - 12, 8.5, 'F2', 3);
+      const songLines = wrapText(cleanSongName, songCol.w - 12, 8.5, 'F1', 2);
+      const showSubFile = Boolean(formattedFileName);
 
-      const studentBlockH = studentLines.length * 10.6 + 10; // nome + linha protocolo
-      const songBlockH = songLines.length * 10.2 + (showSubFile ? 9.5 : 0);
+      const studentBlockH = studentLines.length * 10.4 + 10; // nome + linha protocolo
+      const songBlockH = songLines.length * 10.4 + (showSubFile ? 9.5 : 0);
       const rowH = Math.max(29, Math.max(studentBlockH, songBlockH) + 10);
 
       // Quebra limpa de página se a linha não couber
@@ -705,8 +712,8 @@ export function buildCeremonyPdfBytes({
 
       // Coluna #
       const numCol = colByKey.num;
-      const numBadgeW = 20;
-      const numBadgeH = 15;
+      const numBadgeW = 21;
+      const numBadgeH = 15.5;
       page.roundedRect(
         numCol.x + (numCol.w - numBadgeW) / 2,
         rowMid - numBadgeH / 2,
@@ -715,9 +722,9 @@ export function buildCeremonyPdfBytes({
         4,
         { fill: '#f1f5f9', stroke: '#cbd5e1', lineWidth: 0.55 }
       );
-      page.text(orderNum, numCol.x + numCol.w / 2, rowMid + 2.8, {
+      page.text(orderNum, numCol.x + numCol.w / 2, rowMid + 3, {
         font: 'F2',
-        size: 7.6,
+        size: 8.5,
         color: '#0f172a',
         align: 'center',
       });
@@ -739,23 +746,23 @@ export function buildCeremonyPdfBytes({
       // Coluna Formando(a)
       const stStartTop = rowTop + (rowH - studentBlockH) / 2 + 8;
       studentLines.forEach((lineStr, li) => {
-        page.text(lineStr, studentCol.x + 6, stStartTop + li * 10.6, {
+        page.text(lineStr, studentCol.x + 6, stStartTop + li * 10.4, {
           font: 'F2',
-          size: 8.8,
+          size: 8.5,
           color: '#0f172a',
         });
       });
-      const metaY = stStartTop + (studentLines.length - 1) * 10.6 + 9.5;
+      const metaY = stStartTop + (studentLines.length - 1) * 10.4 + 9.5;
       page.text(protocol, studentCol.x + 6, metaY, {
-        font: 'F4',
-        size: 6.8,
+        font: 'F2',
+        size: 7,
         color: '#64748b',
       });
       if (isCeremony && isReviewed) {
-        const protoW = measureTextWidth(protocol, 6.8, 'F4');
-        page.text('• Conferida', studentCol.x + 6 + protoW + 4, metaY, {
+        const protoW = measureTextWidth(protocol, 7, 'F2');
+        page.text('• Conferida', studentCol.x + 6 + protoW + 6, metaY, {
           font: 'F2',
-          size: 6.8,
+          size: 7,
           color: '#047857',
         });
       }
@@ -763,36 +770,36 @@ export function buildCeremonyPdfBytes({
       // Coluna Local (se houver mais de 1 local)
       if (colByKey.loc) {
         const locCol = colByKey.loc;
-        const locLabel = truncateText(location, locCol.w - 16, 7.2, 'F2');
-        const pillW = Math.min(locCol.w - 8, measureTextWidth(locLabel, 7.2, 'F2') + 10);
-        const pillH = 14;
+        const locLabel = truncateText(location, locCol.w - 16, 7.5, 'F2');
+        const pillW = Math.min(locCol.w - 8, measureTextWidth(locLabel, 7.5, 'F2') + 10);
+        const pillH = 14.5;
         page.roundedRect(locCol.x + 5, rowMid - pillH / 2, pillW, pillH, 4, {
           fill: '#f1f5f9',
           stroke: '#e2e8f0',
           lineWidth: 0.5,
         });
-        page.text(locLabel, locCol.x + 5 + pillW / 2, rowMid + 2.5, {
+        page.text(locLabel, locCol.x + 5 + pillW / 2, rowMid + 2.6, {
           font: 'F2',
-          size: 7.2,
+          size: 7.5,
           color: '#334155',
           align: 'center',
         });
       }
 
       // Coluna Música / Áudio
-      const songStartTop = rowTop + (rowH - songBlockH) / 2 + 7.8;
+      const songStartTop = rowTop + (rowH - songBlockH) / 2 + 8;
       songLines.forEach((lineStr, li) => {
-        page.text(lineStr, songCol.x + 6, songStartTop + li * 10.2, {
-          font: 'F2',
-          size: 8.3,
+        page.text(lineStr, songCol.x + 6, songStartTop + li * 10.4, {
+          font: 'F1',
+          size: 8.5,
           color: '#0f172a',
         });
       });
       if (showSubFile) {
-        const subY = songStartTop + (songLines.length - 1) * 10.2 + 9.2;
-        page.text(truncateText(rawFile, songCol.w - 12, 6.8, 'F1'), songCol.x + 6, subY, {
+        const subY = songStartTop + (songLines.length - 1) * 10.4 + 9.2;
+        page.text(truncateText(formattedFileName, songCol.w - 12, 7, 'F1'), songCol.x + 6, subY, {
           font: 'F1',
-          size: 6.8,
+          size: 7,
           color: '#64748b',
         });
       }
@@ -801,7 +808,7 @@ export function buildCeremonyPdfBytes({
       const startCol = colByKey.start;
       if (hasCustomStart) {
         const pillW = Math.min(startCol.w - 6, 46);
-        const pillH = 15;
+        const pillH = 15.5;
         const px = startCol.x + (startCol.w - pillW) / 2;
         page.roundedRect(px, rowMid - pillH / 2, pillW, pillH, 7.5, {
           fill: '#fef3c7',
@@ -809,23 +816,23 @@ export function buildCeremonyPdfBytes({
           lineWidth: 0.7,
         });
         page.playTriangle(px + 6.5, rowMid, 5.2, '#92400e');
-        page.text(startDisp, px + 14.5, rowMid + 2.7, {
-          font: 'F4',
-          size: 7.6,
+        page.text(startDisp, px + 15, rowMid + 2.9, {
+          font: 'F2',
+          size: 8.5,
           color: '#92400e',
         });
       } else {
         const pillW = Math.min(startCol.w - 8, 38);
-        const pillH = 14.5;
+        const pillH = 15;
         const px = startCol.x + (startCol.w - pillW) / 2;
         page.roundedRect(px, rowMid - pillH / 2, pillW, pillH, 7.2, {
           fill: '#f1f5f9',
           stroke: '#e2e8f0',
           lineWidth: 0.5,
         });
-        page.text(startDisp, startCol.x + startCol.w / 2, rowMid + 2.6, {
-          font: 'F4',
-          size: 7.4,
+        page.text(startDisp, startCol.x + startCol.w / 2, rowMid + 2.8, {
+          font: 'F1',
+          size: 8.5,
           color: '#475569',
           align: 'center',
         });
@@ -833,9 +840,9 @@ export function buildCeremonyPdfBytes({
 
       // Coluna Duração
       const durCol = colByKey.dur;
-      page.text(durDisp, durCol.x + durCol.w / 2, rowMid + 2.8, {
-        font: 'F4',
-        size: 7.8,
+      page.text(durDisp, durCol.x + durCol.w / 2, rowMid + 2.9, {
+        font: 'F1',
+        size: 8.5,
         color: '#334155',
         align: 'center',
       });
@@ -844,7 +851,7 @@ export function buildCeremonyPdfBytes({
       if (colByKey.status) {
         const stCol = colByKey.status;
         const pillW = Math.min(stCol.w - 6, 58);
-        const pillH = 15;
+        const pillH = 15.5;
         const px = stCol.x + (stCol.w - pillW) / 2;
         if (isReviewed) {
           page.roundedRect(px, rowMid - pillH / 2, pillW, pillH, 7.5, {
@@ -853,9 +860,9 @@ export function buildCeremonyPdfBytes({
             lineWidth: 0.6,
           });
           page.checkMark(px + 6, rowMid, 5.5, '#166534');
-          page.text('Conferida', px + 14.5, rowMid + 2.6, {
+          page.text('Conferida', px + 14.5, rowMid + 2.7, {
             font: 'F2',
-            size: 7.1,
+            size: 7.5,
             color: '#166534',
           });
         } else {
@@ -864,9 +871,9 @@ export function buildCeremonyPdfBytes({
             stroke: '#fcd34d',
             lineWidth: 0.6,
           });
-          page.text('Pendente', stCol.x + stCol.w / 2, rowMid + 2.6, {
+          page.text('Pendente', stCol.x + stCol.w / 2, rowMid + 2.7, {
             font: 'F2',
-            size: 7.1,
+            size: 7.5,
             color: '#92400e',
             align: 'center',
           });
@@ -897,7 +904,7 @@ export function buildCeremonyPdfBytes({
     : 'Legenda: MM:SS em destaque indica ponto de início personalizado • Conferida indica áudio validado pela organização.';
   page.text(legendText, MARGIN_X, cursorY + 11.5, {
     font: 'F1',
-    size: 7.4,
+    size: 7,
     color: '#475569',
   });
   cursorY += 17;
@@ -915,13 +922,13 @@ export function buildCeremonyPdfBytes({
     page.line(leftX, cursorY, leftX + sigW, cursorY, '#94a3b8', 0.8);
     page.text('Cerimonial / Mestre de Cerimônias', leftX + sigW / 2, cursorY + 11.5, {
       font: 'F2',
-      size: 8.2,
+      size: 8,
       color: '#0f172a',
       align: 'center',
     });
     page.text('Condução da ordem de chamada', leftX + sigW / 2, cursorY + 21.5, {
       font: 'F1',
-      size: 7.2,
+      size: 7,
       color: '#64748b',
       align: 'center',
     });
@@ -929,13 +936,13 @@ export function buildCeremonyPdfBytes({
     page.line(rightX, cursorY, rightX + sigW, cursorY, '#94a3b8', 0.8);
     page.text('Operação de Som / DJ', rightX + sigW / 2, cursorY + 11.5, {
       font: 'F2',
-      size: 8.2,
+      size: 8,
       color: '#0f172a',
       align: 'center',
     });
     page.text('Disparo das músicas de entrada', rightX + sigW / 2, cursorY + 21.5, {
       font: 'F1',
-      size: 7.2,
+      size: 7,
       color: '#64748b',
       align: 'center',
     });
@@ -948,12 +955,12 @@ export function buildCeremonyPdfBytes({
     p.line(MARGIN_X, footY - 9, MARGIN_X + CONTENT_W, footY - 9, '#e2e8f0', 0.5);
     p.text(`${cleanEvent} • ${cleanScope}`, MARGIN_X, footY, {
       font: 'F1',
-      size: 7.4,
+      size: 7,
       color: '#64748b',
     });
     p.text(`Página ${i + 1} de ${totalPages}`, MARGIN_X + CONTENT_W, footY, {
       font: 'F2',
-      size: 7.4,
+      size: 7,
       color: '#64748b',
       align: 'right',
     });

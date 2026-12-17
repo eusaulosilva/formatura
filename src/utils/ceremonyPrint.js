@@ -8,6 +8,7 @@ import {
   escapeHtml,
   formatDateBR,
   formatDeadlineWhatsApp,
+  formatPortugueseTitleCase,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
   stripFileExtension,
@@ -129,12 +130,16 @@ export function buildCeremonyPrintHtml({
   const rowsHtml = items
     .map((item, idx) => {
       const orderNum = String(idx + 1).padStart(2, '0');
-      const studentName = item.student_name || item.studentName || 'Formando(a)';
+      const rawStudentName = item.student_name || item.studentName || 'Formando(a)';
+      const studentName = formatPortugueseTitleCase(rawStudentName) || rawStudentName;
       const protocol = item.protocol || buildProtocolCode(item.id);
       const location = item.location || '—';
       const rawFile =
         item.download_filename || item.original_filename || item.songTitle || 'Áudio enviado';
-      const cleanSongName = stripFileExtension(rawFile) || rawFile;
+      const rawBaseName = stripFileExtension(rawFile) || rawFile;
+      const cleanSongName = formatPortugueseTitleCase(rawBaseName) || rawBaseName;
+      const extMatch = String(rawFile).match(/(\.[a-z0-9]{2,5})$/i);
+      const formattedFileName = extMatch ? `${cleanSongName}${extMatch[1].toLowerCase()}` : '';
       const startDisp = normalizeStartTimeDisplay(item.start_time || item.startTime) || '00:00';
       const hasCustomStart = startDisp !== '00:00';
       const durDisp =
@@ -170,8 +175,8 @@ export function buildCeremonyPrintHtml({
           <td class="col-song">
             <div class="song-title">${escapeHtml(cleanSongName)}</div>
             ${
-              rawFile !== cleanSongName
-                ? `<div class="song-file">${escapeHtml(rawFile)}</div>`
+              formattedFileName
+                ? `<div class="song-file">${escapeHtml(formattedFileName)}</div>`
                 : ''
             }
           </td>
@@ -220,7 +225,7 @@ export function buildCeremonyPrintHtml({
   <title>${escapeHtml(docTitle)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     @page {
       size: A4 portrait;
@@ -393,16 +398,17 @@ export function buildCeremonyPrintHtml({
     .doc-kicker {
       font-size: 9px;
       font-weight: 700;
-      letter-spacing: 0.15em;
+      letter-spacing: 0.14em;
       text-transform: uppercase;
       color: #9a6b16;
       margin-bottom: 2px;
     }
 
     .doc-title {
-      font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
-      font-size: 21px;
+      font-family: inherit;
+      font-size: 20px;
       font-weight: 700;
+      letter-spacing: -0.015em;
       color: #0f172a;
       margin: 0;
       line-height: 1.15;
@@ -426,7 +432,7 @@ export function buildCeremonyPrintHtml({
       border: 1px solid #d9b25f;
       border-radius: 999px;
       padding: 3px 11px;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 700;
       letter-spacing: 0.04em;
       text-transform: uppercase;
@@ -434,7 +440,7 @@ export function buildCeremonyPrintHtml({
 
     .generated-date {
       margin-top: 5px;
-      font-size: 9.5px;
+      font-size: 9px;
       color: #64748b;
     }
 
@@ -461,7 +467,7 @@ export function buildCeremonyPrintHtml({
     .script-table th {
       background: #0f172a;
       color: #f8fafc;
-      font-size: 9px;
+      font-size: 9.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -503,15 +509,15 @@ export function buildCeremonyPrintHtml({
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 22px;
-      height: 20px;
-      padding: 0 4px;
+      min-width: 24px;
+      height: 21px;
+      padding: 0 5px;
       border-radius: 5px;
       background: #f1f5f9;
       border: 1px solid #cbd5e1;
       color: #0f172a;
       font-weight: 700;
-      font-size: 10.5px;
+      font-size: 11px;
       font-variant-numeric: tabular-nums;
     }
 
@@ -535,10 +541,10 @@ export function buildCeremonyPrintHtml({
     }
 
     .student-name {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
       color: #0f172a;
-      line-height: 1.25;
+      line-height: 1.3;
       word-break: break-word;
     }
 
@@ -552,7 +558,9 @@ export function buildCeremonyPrintHtml({
     }
 
     .proto-code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-family: inherit;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
       letter-spacing: 0.02em;
     }
 
@@ -575,12 +583,12 @@ export function buildCeremonyPrintHtml({
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
-      padding: 2px 6px;
+      padding: 2px 7px;
       border-radius: 999px;
       background: #f1f5f9;
       border: 1px solid #cbd5e1;
       color: #334155;
-      font-size: 9.5px;
+      font-size: 10px;
       font-weight: 600;
     }
 
@@ -592,6 +600,7 @@ export function buildCeremonyPrintHtml({
       font-size: 11px;
       font-weight: 600;
       color: #1e293b;
+      line-height: 1.3;
       word-break: break-word;
     }
 
@@ -612,10 +621,10 @@ export function buildCeremonyPrintHtml({
       display: inline-block;
       padding: 2.5px 7px;
       border-radius: 999px;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
-      letter-spacing: 0.02em;
+      letter-spacing: 0.01em;
     }
 
     .start-pill.custom {
@@ -634,8 +643,9 @@ export function buildCeremonyPrintHtml({
     .col-dur {
       width: ${colWidths.dur};
       text-align: center;
-      font-size: 10.5px;
-      color: #475569;
+      font-size: 11px;
+      font-weight: 600;
+      color: #334155;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
@@ -650,7 +660,7 @@ export function buildCeremonyPrintHtml({
       display: inline-block;
       padding: 2px 7px;
       border-radius: 999px;
-      font-size: 9.5px;
+      font-size: 10px;
       font-weight: 700;
     }
 
@@ -673,7 +683,7 @@ export function buildCeremonyPrintHtml({
       border-radius: 6px;
       background: #f8fafc;
       border: 1px solid #e2e8f0;
-      font-size: 9.5px;
+      font-size: 9px;
       color: #475569;
       display: flex;
       flex-wrap: wrap;
@@ -700,10 +710,10 @@ export function buildCeremonyPrintHtml({
       border-top: 1px solid #64748b;
       padding-top: 5px;
       font-size: 9.5px;
-      font-weight: 600;
+      font-weight: 700;
       color: #334155;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
     }
 
     .sig-sub {
@@ -716,7 +726,7 @@ export function buildCeremonyPrintHtml({
       text-align: center;
       padding: 28px 16px;
       color: #64748b;
-      font-size: 12px;
+      font-size: 11px;
     }
 
     @media (max-width: 640px) {

@@ -1055,3 +1055,47 @@ export function sortItemsByDjOrder(
   const anyMatched = sorted.some((item) => indexMap.has(String(item.id)));
   return { sorted, usedCustomOrder: anyMatched };
 }
+
+const PT_LOWER_WORDS = new Set([
+  'da',
+  'de',
+  'di',
+  'do',
+  'du',
+  'das',
+  'dos',
+  'e',
+  'em',
+  'na',
+  'no',
+  'nas',
+  'nos',
+]);
+
+const KEEP_UPPER_WORDS = new Set(['dj', 'mc', 'ii', 'iii', 'iv', 'vi', 'vii', 'viii', 'ix', 'x']);
+
+/**
+ * Padroniza nomes próprios e títulos em português (Title Case limpo):
+ * ex.: "GUSTAVO SILVA DO NASCIMENTO" -> "Gustavo Silva do Nascimento"
+ *      "Vitoria De oliveira feitosa"  -> "Vitoria de Oliveira Feitosa"
+ */
+export function formatPortugueseTitleCase(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+
+  let wordIdx = 0;
+  return clean.replace(/[\p{L}\p{N}]+/gu, (token) => {
+    const lower = token.toLocaleLowerCase('pt-BR');
+    const idx = wordIdx;
+    wordIdx += 1;
+
+    if (KEEP_UPPER_WORDS.has(lower)) {
+      return lower.toLocaleUpperCase('pt-BR');
+    }
+    if (idx > 0 && PT_LOWER_WORDS.has(lower)) {
+      return lower;
+    }
+    return lower.charAt(0).toLocaleUpperCase('pt-BR') + lower.slice(1);
+  });
+}
+
