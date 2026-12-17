@@ -814,30 +814,36 @@ export default function LiveDjMode({
       {djError && <div className="alert alert-error">{djError}</div>}
       {cloudOrderNotice && <div className="alert alert-success">{cloudOrderNotice}</div>}
 
-      {/* DECK PRINCIPAL DE REPRODUÇÃO (CONSOLE AO VIVO) */}
+      {/* DECK PRINCIPAL DE REPRODUÇÃO (MINIMALISTA MODERNO) */}
       <section className="dj-deck">
-        <div className="dj-deck-body">
-          <div className="dj-deck-header">
+        <div className="dj-deck-main">
+          <div className="dj-deck-top">
             <div className="dj-deck-identity">
-              <div className="dj-status-row">
+              <div className="dj-meta-row">
                 <span
-                  className={`dj-on-air-badge ${
+                  className={`dj-live-chip ${
                     currentTrack ? (isPlaying ? 'is-live' : 'is-paused') : 'is-idle'
                   }`}
                 >
-                  <span className="dj-pulse-dot" aria-hidden="true" />
+                  <span className="dj-live-dot" aria-hidden="true" />
                   <span>
-                    {currentTrack ? (isPlaying ? 'NO AR • TOCANDO' : 'EM PAUSA') : 'AGUARDANDO SELEÇÃO'}
+                    {currentTrack ? (isPlaying ? 'Tocando agora' : 'Pausada') : 'Aguardando seleção'}
                   </span>
                 </span>
                 {currentTrack?.location && (
-                  <span className="dj-loc-tag">{currentTrack.location}</span>
+                  <>
+                    <span className="dj-loc-sep" aria-hidden="true">•</span>
+                    <span className="dj-loc-text">{currentTrack.location}</span>
+                  </>
                 )}
                 {currentTrack && currentStartText && (
-                  <span className="start-time-badge">
-                    <Scissors size={11} />
-                    Entrada em {currentStartText}
-                  </span>
+                  <>
+                    <span className="dj-loc-sep" aria-hidden="true">•</span>
+                    <span className="start-time-badge">
+                      <Scissors size={11} />
+                      Início {currentStartText}
+                    </span>
+                  </>
                 )}
               </div>
 
@@ -871,16 +877,8 @@ export default function LiveDjMode({
             </div>
           </div>
 
-          {/* Linha do tempo com tempo decorrido e restante */}
-          <div className="dj-timeline-box">
-            <div className="dj-timeline-meta">
-              <span className="dj-time-elapsed">{formatDuration(currentTime)}</span>
-              <span className="dj-time-remaining">
-                {duration > 0
-                  ? `Restam -${formatDuration(remainingSeconds)} • Total ${formatDuration(duration)}`
-                  : '00:00'}
-              </span>
-            </div>
+          {/* Progresso */}
+          <div className="dj-progress-section">
             <input
               type="range"
               className="dj-scrub-slider"
@@ -896,48 +894,22 @@ export default function LiveDjMode({
                 if (audioRef.current) audioRef.current.currentTime = t;
               }}
             />
+            <div className="dj-time-row">
+              <span>{formatDuration(currentTime)}</span>
+              <span>
+                {duration > 0
+                  ? `-${formatDuration(remainingSeconds)} / ${formatDuration(duration)}`
+                  : '00:00'}
+              </span>
+            </div>
           </div>
 
-          {/* Barra de transporte unificada */}
-          <div className="dj-transport-dock">
-            <div className="dj-transport-group">
+          {/* Controles minimalistas (Reiniciar | ⏮ Play/Pause ⏭ | Parar) */}
+          <div className="dj-controls-row">
+            <div className="dj-controls-left">
               <button
                 type="button"
-                className="dj-t-btn dj-t-btn-icon"
-                disabled={queue.length === 0}
-                onClick={handlePlayPrev}
-                title="Formando anterior na fila (Seta ←)"
-                aria-label="Formando anterior"
-              >
-                <SkipBack size={16} />
-              </button>
-
-              <button
-                type="button"
-                className="dj-t-btn dj-t-btn-play"
-                disabled={!currentTrack}
-                onClick={togglePlayPause}
-              >
-                {isPlaying ? <Pause size={17} /> : <Play size={17} />}
-                <span>{isPlaying ? 'Pausar' : 'Continuar'}</span>
-              </button>
-
-              <button
-                type="button"
-                className="dj-t-btn dj-t-btn-icon"
-                disabled={queue.length === 0}
-                onClick={handlePlayNext}
-                title="Próximo formando na fila (Seta →)"
-                aria-label="Próximo formando"
-              >
-                <SkipForward size={16} />
-              </button>
-            </div>
-
-            <div className="dj-transport-group">
-              <button
-                type="button"
-                className="dj-t-btn"
+                className="dj-subtle-btn"
                 disabled={!currentTrack}
                 onClick={handleRestartAtStartPoint}
                 title={
@@ -946,97 +918,140 @@ export default function LiveDjMode({
                     : 'Voltar para o início (00:00)'
                 }
               >
-                <RotateCcw size={15} />
+                <RotateCcw size={14} />
                 <span>{currentStartText ? `Reiniciar (${currentStartText})` : 'Reiniciar'}</span>
+              </button>
+            </div>
+
+            <div className="dj-controls-center">
+              <button
+                type="button"
+                className="dj-icon-circle"
+                disabled={queue.length === 0}
+                onClick={handlePlayPrev}
+                title="Formando anterior (Seta ←)"
+                aria-label="Formando anterior"
+              >
+                <SkipBack size={20} />
               </button>
 
               <button
                 type="button"
-                className="dj-t-btn dj-t-btn-stop"
+                className="dj-play-circle"
+                disabled={!currentTrack}
+                onClick={togglePlayPause}
+                title={isPlaying ? 'Pausar (Espaço)' : 'Continuar (Espaço)'}
+                aria-label={isPlaying ? 'Pausar' : 'Continuar'}
+              >
+                {isPlaying ? (
+                  <Pause size={22} fill="currentColor" strokeWidth={0} />
+                ) : (
+                  <Play size={22} fill="currentColor" strokeWidth={0} style={{ marginLeft: 2 }} />
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="dj-icon-circle"
+                disabled={queue.length === 0}
+                onClick={handlePlayNext}
+                title="Próximo formando (Seta →)"
+                aria-label="Próximo formando"
+              >
+                <SkipForward size={20} />
+              </button>
+            </div>
+
+            <div className="dj-controls-right">
+              <button
+                type="button"
+                className="dj-subtle-btn stop"
                 disabled={!currentTrack}
                 onClick={handleStop}
-                title="Parar reprodução (Esc)"
+                title="Parar música (Esc)"
               >
-                <Square size={14} />
+                <Square size={12} fill="currentColor" strokeWidth={0} />
                 <span>Parar</span>
               </button>
             </div>
           </div>
 
-          {/* Faixa Cue: Próximo formando a entrar */}
+          {/* Próximo a entrar */}
           {nextUpTrack && nextUpTrack.id !== currentTrack?.id && (
-            <div className="dj-cue-strip">
-              <div className="dj-cue-left">
-                <span className="dj-cue-num">
+            <div className="dj-upnext">
+              <div className="dj-upnext-left">
+                <span className="dj-upnext-idx">
                   {String(nextUpIndex >= 0 ? nextUpIndex + 1 : 1).padStart(2, '0')}
                 </span>
-                <div className="dj-cue-info">
-                  <span className="dj-cue-kicker">Próximo a entrar</span>
-                  <span className="dj-cue-name">{nextUpTrack.student_name}</span>
-                  <div className="dj-cue-meta">
+                <div className="dj-upnext-info">
+                  <div className="dj-upnext-label">Próximo a entrar</div>
+                  <div className="dj-upnext-name">{nextUpTrack.student_name}</div>
+                  <div className="dj-upnext-sub">
                     <span>{nextUpTrack.location}</span>
-                    <span className="dj-cue-pill start">
-                      ▶ {nextUpStartText || '00:00'}
-                    </span>
+                    <span> • </span>
+                    <span>{nextUpStartText ? `Início ${nextUpStartText}` : 'Início 00:00'}</span>
                     {cachedIds.has(nextUpTrack.id) && (
-                      <span className="dj-cue-pill offline">✓ Offline</span>
+                      <>
+                        <span> • </span>
+                        <span className="ok">Offline</span>
+                      </>
                     )}
                   </div>
                 </div>
               </div>
               <button
                 type="button"
-                className="dj-btn-cue-fire"
+                className="dj-btn-next-play"
                 onClick={() => playSubmission(nextUpTrack)}
               >
-                <Play size={14} />
-                <span>Disparar próxima</span>
+                <Play size={13} fill="currentColor" strokeWidth={0} />
+                <span>Tocar próxima</span>
               </button>
             </div>
           )}
         </div>
 
-        {/* Rodapé DSP com LEDs de processamento de áudio */}
-        <div className="dj-dsp-bar">
-          <div className="dj-dsp-toggles">
-            <span className="dj-dsp-title">Áudio</span>
+        {/* Rodapé com switches modernos */}
+        <div className="dj-deck-footer">
+          <div className="dj-switches">
             <button
               type="button"
-              className={`dj-led-toggle ${fadeInEnabled ? 'active' : ''}`}
-              aria-pressed={fadeInEnabled}
+              className={`dj-switch-item ${fadeInEnabled ? 'on' : ''}`}
+              role="switch"
+              aria-checked={fadeInEnabled}
               title="Sobe o volume suavemente em 0,8s quando a música começa no meio (ex.: 01:15)"
               onClick={() => setFadeInEnabled((prev) => !prev)}
             >
-              <span className="dj-led-dot" aria-hidden="true" />
+              <span className="dj-switch-track" aria-hidden="true" />
               <span>Fade-in</span>
             </button>
 
             <button
               type="button"
-              className={`dj-led-toggle gold ${loopEnabled ? 'active' : ''}`}
-              aria-pressed={loopEnabled}
+              className={`dj-switch-item ${loopEnabled ? 'on' : ''}`}
+              role="switch"
+              aria-checked={loopEnabled}
               title="Repetir automaticamente a música ao chegar no final (atalho: L)"
               onClick={() => setLoopEnabled((prev) => !prev)}
             >
-              <span className="dj-led-dot" aria-hidden="true" />
+              <span className="dj-switch-track" aria-hidden="true" />
               <span>Loop</span>
             </button>
 
             <button
               type="button"
-              className={`dj-led-toggle ${autoVolumeEnabled ? 'active' : ''}`}
-              aria-pressed={autoVolumeEnabled}
+              className={`dj-switch-item ${autoVolumeEnabled ? 'on' : ''}`}
+              role="switch"
+              aria-checked={autoVolumeEnabled}
               title="Nivela músicas baixas e segura picos fortes automaticamente (atalho: N)"
               onClick={() => setAutoVolumeEnabled((prev) => !prev)}
             >
-              <span className="dj-led-dot" aria-hidden="true" />
+              <span className="dj-switch-track" aria-hidden="true" />
               <span>Auto-Volume</span>
             </button>
           </div>
 
-          <span className="dj-kbd-hint">
-            <kbd>Espaço</kbd> Play/Pause • <kbd>←</kbd> <kbd>→</kbd> Trocar
-          </span>
+          <span className="dj-shortcut-note">Espaço: Play/Pause • ← / →: Fila</span>
         </div>
       </section>
 
