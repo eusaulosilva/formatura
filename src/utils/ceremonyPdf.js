@@ -8,6 +8,7 @@
  */
 
 import {
+  buildChecklistNameResolver,
   buildProtocolCode,
   formatDateBR,
   formatDeadlineWhatsApp,
@@ -455,7 +456,14 @@ export function buildCeremonyPdfBytes({
   scopeTitle = 'Todos os locais',
   documentType = 'ceremony',
   orderLabel = 'Roteiro Cerimonial',
+  expectedStudentsMap = {},
+  allSubmissions = null,
 } = {}) {
+  const resolveStudentName = buildChecklistNameResolver(
+    items,
+    expectedStudentsMap,
+    allSubmissions
+  );
   const isCeremony = documentType === 'ceremony';
   const cleanEvent = sanitizeVisibleText(eventName || 'Formatura') || 'Formatura';
   const cleanScope = sanitizeVisibleText(scopeTitle || 'Todos os locais') || 'Todos os locais';
@@ -669,9 +677,7 @@ export function buildCeremonyPdfBytes({
   } else {
     items.forEach((item, idx) => {
       const orderNum = String(idx + 1).padStart(2, '0');
-      const rawStudentName = sanitizeVisibleText(
-        item.student_name || item.studentName || 'Formando(a)'
-      );
+      const rawStudentName = sanitizeVisibleText(resolveStudentName(item, 'Formando(a)'));
       const studentName = formatPortugueseTitleCase(rawStudentName) || rawStudentName;
       const protocol = sanitizeVisibleText(item.protocol || buildProtocolCode(item.id));
       const location = sanitizeVisibleText(item.location || '—');
