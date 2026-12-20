@@ -770,6 +770,140 @@ export function matchExpectedAndSubmissions(expectedList, locSubmissions) {
 }
 
 /**
+ * Resolve o nome oficial do checklist para cada envio (por local), usando o mesmo
+ * cruzamento seguro do Checklist da Turma (`matchExpectedAndSubmissions`).
+ * Caso o formando não esteja no checklist, retorna o nome digitado pelo aluno.
+ */
+export function buildChecklistNameResolver(
+  items = [],
+  expectedStudentsMap = {},
+  allSubmissions = null
+) {
+  const byId = new Map();
+  const byRef = new WeakMap();
+
+  const mapKeys =
+    expectedStudentsMap && typeof expectedStudentsMap === 'object'
+      ? Object.keys(expectedStudentsMap)
+      : [];
+
+  let sourceSubmissions = Array.isArray(items) ? items : [];
+  if (Array.isArray(allSubmissions) && allSubmissions.length > 0) {
+    const merged = [...allSubmissions];
+    const seenIds = new Set(
+      allSubmissions
+        .map((s) => (s && s.id !== undefined && s.id !== null ? String(s.id) : ''))
+        .filter(Boolean)
+    );
+    for (const item of sourceSubmissions) {
+      if (!item || typeof item !== 'object') continue;
+      const id = item.id !== undefined && item.id !== null ? String(item.id) : '';
+      if (id ? !seenIds.has(id) : !merged.includes(item)) {
+        merged.push(item);
+        if (id) seenIds.add(id);
+      }
+    }
+    sourceSubmissions = merged;
+  }
+
+  if (mapKeys.length > 0 && sourceSubmissions.length > 0) {
+    const normalizeLocKey = (val) =>
+      String(val || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const normalizedKeyLookup = new Map();
+    for (const key of mapKeys) {
+      const list = expectedStudentsMap[key];
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const norm = normalizeLocKey(key);
+      if (norm && !normalizedKeyLookup.has(norm)) {
+        normalizedKeyLookup.set(norm, key);
+      }
+    }
+
+    const resolveMapKey = (location) => {
+      const raw = String(location || '');
+      if (
+        Object.prototype.hasOwnProperty.call(expectedStudentsMap, raw) &&
+        Array.isArray(expectedStudentsMap[raw]) &&
+        expectedStudentsMap[raw].length > 0
+      ) {
+        return raw;
+      }
+      const norm = normalizeLocKey(raw);
+      return norm ? normalizedKeyLookup.get(norm) || '' : '';
+    };
+
+    const subsByKey = new Map();
+    for (const sub of sourceSubmissions) {
+      if (!sub || typeof sub !== 'object') continue;
+      const key = resolveMapKey(sub.location);
+      if (!key) continue;
+      if (!subsByKey.has(key)) subsByKey.set(key, []);
+      subsByKey.get(key).push(sub);
+    }
+
+    for (const [key, locSubs] of subsByKey.entries()) {
+      const expectedList = expectedStudentsMap[key];
+      if (!Array.isArray(expectedList) || expectedList.length === 0) continue;
+
+      const { sent } = matchExpectedAndSubmissions(expectedList, locSubs);
+      const normToExpectedSet = new Map();
+
+      for (const entry of sent) {
+        const expectedName = String(entry?.expectedName || '').trim();
+        const sub = entry?.submission;
+        if (!expectedName || !sub) continue;
+        if (sub.id !== undefined && sub.id !== null && String(sub.id) !== '') {
+          byId.set(String(sub.id), expectedName);
+        }
+        byRef.set(sub, expectedName);
+
+        const subNorm = normalizeNameForComparison(sub.student_name || sub.studentName);
+        if (subNorm) {
+          if (!normToExpectedSet.has(subNorm)) normToExpectedSet.set(subNorm, new Set());
+          normToExpectedSet.get(subNorm).add(expectedName);
+        }
+      }
+
+      // Caso o mesmo formando tenha enviado mais de uma vez com o mesmo nome normalizado
+      for (const sub of locSubs) {
+        const hasMatch =
+          byRef.has(sub) ||
+          (sub.id !== undefined && sub.id !== null && byId.has(String(sub.id)));
+        if (hasMatch) continue;
+        const subNorm = normalizeNameForComparison(sub.student_name || sub.studentName);
+        const candidates = subNorm ? normToExpectedSet.get(subNorm) : null;
+        if (candidates && candidates.size === 1) {
+          const expectedName = Array.from(candidates)[0];
+          if (sub.id !== undefined && sub.id !== null && String(sub.id) !== '') {
+            byId.set(String(sub.id), expectedName);
+          }
+          byRef.set(sub, expectedName);
+        }
+      }
+    }
+  }
+
+  return (item, fallback = 'Formando(a)') => {
+    if (item && typeof item === 'object') {
+      if (byRef.has(item)) return byRef.get(item);
+      if (item.id !== undefined && item.id !== null && byId.has(String(item.id))) {
+        return byId.get(String(item.id));
+      }
+      const typed = String(item.student_name || item.studentName || '').trim();
+      if (typed) return typed;
+    }
+    return fallback;
+  };
+}
+
+
+/**
  * Detecta navegadores internos (WebViews do WhatsApp, Instagram, Facebook, TikTok).
  */
 export function detectInAppBrowser() {
