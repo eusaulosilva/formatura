@@ -1015,6 +1015,31 @@ export async function extractEmbeddedAudioTitle(file) {
 }
 
 /**
+ * Retorna o nome efetivo para ordenação alfabética (A–Z):
+ * prioriza o nome atual do arquivo (`download_filename`, já sem extensão) para que
+ * arquivos renomeados pelo painel entrem na posição alfabética correta no ZIP,
+ * na tabela, no roteiro e na Mesa do DJ. Quando não renomeado, coincide com `student_name`.
+ */
+export function getSubmissionSortableName(item) {
+  const fromFile = stripFileExtension(
+    String(item?.download_filename || item?.fileName || '').trim()
+  ).trim();
+  const fromStudent = String(item?.student_name || item?.studentName || '').trim();
+  return fromFile || fromStudent || '';
+}
+
+/**
+ * Compara dois envios em ordem alfabética pt-BR ignorando diferenças de maiúsculas/minúsculas,
+ * acentos e espaços extras, com suporte a ordenação numérica natural (ex.: 2 antes de 10).
+ */
+export function compareSubmissionsByName(a, b) {
+  return getSubmissionSortableName(a).localeCompare(getSubmissionSortableName(b), 'pt-BR', {
+    sensitivity: 'base',
+    numeric: true,
+  });
+}
+
+/**
  * Ordena itens exatamente como na Mesa do DJ:
  * - Quando useCustomOrder=true: usa a ordem personalizada da turma (ou fallback da ordem 'ALL'),
  *   com novos envios ao final em ordem alfabética (A–Z).
@@ -1024,15 +1049,9 @@ export function sortItemsByDjOrder(
   items,
   { locationKey = '', useCustomOrder = true, customOrders = {} } = {}
 ) {
-  const byName = (a, b) =>
-    String(a.student_name || a.studentName || '').localeCompare(
-      String(b.student_name || b.studentName || ''),
-      'pt-BR'
-    );
-
   const list = [...(items || [])];
   if (!useCustomOrder) {
-    return { sorted: list.sort(byName), usedCustomOrder: false };
+    return { sorted: list.sort(compareSubmissionsByName), usedCustomOrder: false };
   }
 
   const locKey = String(locationKey || '').trim().toUpperCase();
@@ -1043,7 +1062,7 @@ export function sortItemsByDjOrder(
   const activeIds = specificIds || allIds;
 
   if (!activeIds) {
-    return { sorted: list.sort(byName), usedCustomOrder: false };
+    return { sorted: list.sort(compareSubmissionsByName), usedCustomOrder: false };
   }
 
   const indexMap = new Map();
@@ -1053,7 +1072,7 @@ export function sortItemsByDjOrder(
     const ia = indexMap.has(String(a.id)) ? indexMap.get(String(a.id)) : 999999;
     const ib = indexMap.has(String(b.id)) ? indexMap.get(String(b.id)) : 999999;
     if (ia !== ib) return ia - ib;
-    return byName(a, b);
+    return compareSubmissionsByName(a, b);
   });
 
   const anyMatched = sorted.some((item) => indexMap.has(String(item.id)));
