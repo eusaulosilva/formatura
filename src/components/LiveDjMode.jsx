@@ -1341,7 +1341,7 @@ export default function LiveDjMode({
               onClick={() => {
                 if (!isLoading) playSubmission(item);
               }}
-              className={`dj-pad ${isCurrent ? 'active' : ''} ${hasPlayed && !isCurrent ? 'played' : ''} ${draggedId === item.id ? 'dragging' : ''}`}
+              className={`dj-pad ${isCurrent && isPlaying ? 'active' : ''} ${hasPlayed && !(isCurrent && isPlaying) ? 'played' : ''} ${draggedId === item.id ? 'dragging' : ''}`}
             >
               <div className="dj-pad-top">
                 <span className="dj-pad-index">
@@ -1415,7 +1415,7 @@ export default function LiveDjMode({
                 {startText && (
                   <>
                     <span>•</span>
-                    <strong style={{ color: '#e9d5ff' }}>Início {startText}</strong>
+                    <strong className="dj-pad-start">Início {startText}</strong>
                   </>
                 )}
               </div>
