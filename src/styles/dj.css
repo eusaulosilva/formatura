@@ -533,7 +533,48 @@
 }
 
 .dj-pad.played {
-  opacity: 0.66;
+  background: #363a42;
+  border-color: rgba(195, 200, 210, 0.28);
+  color: #b4b9c2;
+}
+
+.dj-pad.played:hover:not(:disabled) {
+  border-color: rgba(215, 220, 228, 0.48);
+  background: #414650;
+}
+
+.dj-pad.played .dj-pad-name {
+  color: #c7cbd3;
+}
+
+.dj-pad.played .dj-pad-index,
+.dj-pad.played .dj-pad-meta {
+  color: #969ba6;
+}
+
+.dj-pad.played .dj-pad-start {
+  color: #adb2bc;
+}
+
+.dj-pad.played .dj-pad-cta {
+  color: #a3a8b2;
+}
+
+.dj-pad.played .dj-ready-tag {
+  background: rgba(255, 255, 255, 0.08);
+  color: #a3a8b2;
+}
+
+.dj-pad.played .dj-played-tag {
+  background: rgba(255, 255, 255, 0.14);
+  color: #e2e5ea;
+}
+
+.dj-pad.played .dj-pad-dup-tag,
+.dj-pad.played .dj-mini-order-btn.is-linked {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #b4b9c2;
 }
 
 .dj-pad-top {
@@ -593,6 +634,10 @@
   gap: 6px;
   font-size: 0.78rem;
   color: var(--text-secondary);
+}
+
+.dj-pad-start {
+  color: #e9d5ff;
 }
 
 .dj-pad-cta {
