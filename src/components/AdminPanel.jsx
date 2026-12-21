@@ -665,6 +665,7 @@ export default function AdminPanel() {
       const rootOrderLabel = anyCustom
         ? 'Roteiro Cerimonial (ordem personalizada)'
         : 'Ordem Alfabética (A–Z)';
+      const expectedStudentsMap = siteSettings.expectedStudents || {};
       zip.file(
         'roteiro_cerimonial.html',
         buildCeremonyPrintHtml({
@@ -675,6 +676,8 @@ export default function AdminPanel() {
           documentType: 'ceremony',
           orderLabel: rootOrderLabel,
           autoPrint: false,
+          expectedStudentsMap,
+          allSubmissions: submissions,
         })
       );
       zip.file(
@@ -685,6 +688,8 @@ export default function AdminPanel() {
           scopeTitle: rootScopeTitle,
           documentType: 'ceremony',
           orderLabel: rootOrderLabel,
+          expectedStudentsMap,
+          allSubmissions: submissions,
         })
       );
 
@@ -703,6 +708,8 @@ export default function AdminPanel() {
               documentType: 'ceremony',
               orderLabel: groupOrderLabel,
               autoPrint: false,
+              expectedStudentsMap,
+              allSubmissions: submissions,
             })
           );
           zip.file(
@@ -713,6 +720,8 @@ export default function AdminPanel() {
               scopeTitle: group.rawLoc,
               documentType: 'ceremony',
               orderLabel: groupOrderLabel,
+              expectedStudentsMap,
+              allSubmissions: submissions,
             })
           );
         }
@@ -820,6 +829,8 @@ export default function AdminPanel() {
     const { items, usedCustomOrder, orderLabel } = getExportOrderedItems();
     return {
       items,
+      allSubmissions: submissions,
+      expectedStudentsMap: siteSettings.expectedStudents || {},
       eventName: siteSettings.eventName || APP_CONFIG.eventName,
       logoUrl: siteSettings.logoUrl || '',
       scopeTitle,
@@ -973,6 +984,7 @@ export default function AdminPanel() {
           initialLocation={locationFilter === 'all' ? 'ALL' : locationFilter}
           eventName={siteSettings.eventName || APP_CONFIG.eventName}
           logoUrl={siteSettings.logoUrl || ''}
+          expectedStudentsMap={siteSettings.expectedStudents || {}}
           savedCeremonyOrders={siteSettings.ceremonyOrders || {}}
           onSaveCeremonyOrders={handleSaveCeremonyOrders}
           manualDuplicateLinks={manualDuplicateLinks}

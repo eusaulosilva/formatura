@@ -38,6 +38,7 @@ import {
   listOfflineCachedKeys
 } from '../services/musicService.js';
 import {
+  buildChecklistNameResolver,
   compareSubmissionsByName,
   formatDuration,
   normalizeDurationDisplay,
@@ -67,6 +68,7 @@ export default function LiveDjMode({
   initialLocation,
   eventName = 'Formatura',
   logoUrl = '',
+  expectedStudentsMap = {},
   savedCeremonyOrders = {},
   onSaveCeremonyOrders,
   manualDuplicateLinks = {},
@@ -1152,9 +1154,14 @@ export default function LiveDjMode({
                 className="btn btn-secondary btn-sm"
                 title="Exportar a ordem personalizada do cerimonial (.json) para usar em outro computador"
                 onClick={() => {
+                  const resolveChecklistName = buildChecklistNameResolver(
+                    queue,
+                    expectedStudentsMap,
+                    submissions
+                  );
                   const roteiroLegivel = queue.map((s, idx) => ({
                     ordem: idx + 1,
-                    formando: s.student_name || '',
+                    formando: resolveChecklistName(s, ''),
                     local: s.location || '',
                     arquivo: s.download_filename || s.original_filename || '',
                     inicio: normalizeStartTimeDisplay(s.start_time) || '00:00',
@@ -1232,6 +1239,8 @@ export default function LiveDjMode({
                   : 'Ordem Alfabética (A–Z)';
               const printOpts = {
                 items: queue,
+                allSubmissions: submissions,
+                expectedStudentsMap,
                 eventName,
                 logoUrl,
                 scopeTitle,

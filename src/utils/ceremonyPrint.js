@@ -4,6 +4,7 @@
  */
 
 import {
+  buildChecklistNameResolver,
   buildProtocolCode,
   escapeHtml,
   formatDateBR,
@@ -50,6 +51,8 @@ const DEFAULT_CAP_SVG = `
  * @param {string} [options.documentType] - 'ceremony' | 'admin-list'
  * @param {string} [options.orderLabel] - Rótulo da ordenação atual
  * @param {boolean} [options.autoPrint] - Se true, dispara window.print() automaticamente ao abrir
+ * @param {object} [options.expectedStudentsMap] - Mapa { [local]: string[] } do Checklist da Turma
+ * @param {Array} [options.allSubmissions] - Lista completa de envios para manter o cruzamento consistente mesmo com filtros
  */
 export function buildCeremonyPrintHtml({
   items = [],
@@ -59,7 +62,14 @@ export function buildCeremonyPrintHtml({
   documentType = 'ceremony',
   orderLabel = 'Roteiro Cerimonial',
   autoPrint = false,
+  expectedStudentsMap = {},
+  allSubmissions = null,
 } = {}) {
+  const resolveStudentName = buildChecklistNameResolver(
+    items,
+    expectedStudentsMap,
+    allSubmissions
+  );
   const isCeremony = documentType === 'ceremony';
   const cleanEvent = String(eventName || 'Formatura').trim();
   const cleanScope = String(scopeTitle || 'Todos os locais').trim();
@@ -130,7 +140,7 @@ export function buildCeremonyPrintHtml({
   const rowsHtml = items
     .map((item, idx) => {
       const orderNum = String(idx + 1).padStart(2, '0');
-      const rawStudentName = item.student_name || item.studentName || 'Formando(a)';
+      const rawStudentName = resolveStudentName(item, 'Formando(a)');
       const studentName = formatPortugueseTitleCase(rawStudentName) || rawStudentName;
       const protocol = item.protocol || buildProtocolCode(item.id);
       const location = item.location || '—';
@@ -212,6 +222,8 @@ export function buildCeremonyPrintHtml({
       scopeTitle: cleanScope,
       documentType,
       orderLabel,
+      expectedStudentsMap,
+      allSubmissions,
     });
   } catch {
     pdfBase64 = '';
