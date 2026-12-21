@@ -7,12 +7,15 @@ import {
   Cloud,
   CloudUpload,
   Download,
+  Eye,
+  EyeOff,
   Folder,
   GripVertical,
   HardDriveDownload,
   Link2,
   ListOrdered,
   Loader2,
+  Monitor,
   Pause,
   Play,
   Printer,
@@ -123,11 +126,14 @@ export default function LiveDjMode({
     const saved = readJsonStorage(DJ_PLAYED_IDS_KEY, []);
     return new Set(Array.isArray(saved) ? saved : []);
   });
+  const [hidePlayed, setHidePlayed] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   const [djError, setDjError] = useState('');
 
   const audioRef = useRef(null);
   const activeUrlRef = useRef('');
   const fadeFrameRef = useRef(null);
+  const wakeLockRef = useRef(null);
 
   // Web Audio API para nivelamento automático de volume (Compressor + Makeup Gain sem distorção)
   const audioGraphRef = useRef(null);
@@ -193,6 +199,69 @@ export default function LiveDjMode({
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  // Mantém a tela do computador acesa automaticamente enquanto o Modo DJ estiver aberto (Wake Lock API)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return undefined;
+    let cancelled = false;
+
+    async function requestWakeLock() {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      try {
+        if (wakeLockRef.current) {
+          try {
+            await wakeLockRef.current.release();
+          } catch {
+            // ignora
+          }
+        }
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (cancelled) {
+          sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
+        setWakeLockActive(true);
+        sentinel.addEventListener('release', () => {
+          if (wakeLockRef.current === sentinel) {
+            wakeLockRef.current = null;
+            setWakeLockActive(false);
+          }
+        });
+      } catch {
+        if (!cancelled) setWakeLockActive(false);
+      }
+    }
+
+    requestWakeLock();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        requestWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (wakeLockRef.current) {
+        wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+      setWakeLockActive(false);
+    };
+  }, []);
+
+  // Protege contra fechar a aba ou apertar F5 acidentalmente enquanto uma música está tocando
+  useEffect(() => {
+    if (!isPlaying) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isPlaying]);
 
   // Persiste "Já tocou", modo da fila e ordem do cerimonial para não perder nada se der F5
   useEffect(() => {
@@ -682,17 +751,61 @@ export default function LiveDjMode({
     setCachedIds(new Set());
   }
 
+  function togglePlayed(itemId) {
+    setPlayedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      return next;
+    });
+  }
+
+  function handleResetPlayed() {
+    if (playedIds.size === 0) return;
+    const count = playedIds.size;
+    const ok = window.confirm(
+      `Zerar o status "Já tocou" de ${count === 1 ? '1 música' : `todas as ${count} músicas`}? Todos os cards cinzas voltarão ao estado normal.`
+    );
+    if (!ok) return;
+    setPlayedIds(new Set());
+  }
+
+  function handleCloseMode() {
+    if (isPlaying) {
+      const ok = window.confirm(
+        'Há uma música tocando agora! Sair do Modo DJ vai interromper o som no salão. Deseja sair mesmo assim?'
+      );
+      if (!ok) return;
+    }
+    onClose?.();
+  }
+
   const readyInQueue = queue.filter((item) => cachedIds.has(item.id)).length;
+  const totalInScope = orderedScopedList.length;
+  const playedInScope = orderedScopedList.filter((item) => playedIds.has(item.id)).length;
+  const playedPct = totalInScope > 0 ? Math.round((playedInScope / totalInScope) * 100) : 0;
+
+  const visibleQueue = useMemo(() => {
+    if (!hidePlayed) return queue;
+    return queue.filter((item) => {
+      const isActivePlaying = currentTrack?.id === item.id && isPlaying;
+      return isActivePlaying || !playedIds.has(item.id);
+    });
+  }, [queue, hidePlayed, playedIds, currentTrack, isPlaying]);
+
   const currentStartText = normalizeStartTimeDisplay(currentTrack?.start_time);
 
   // Calcula quem é o próximo formando na fila para orientar o operador de som
   const nextUpTrack = useMemo(() => {
     if (queue.length === 0) return null;
-    if (!currentTrack) return queue[0];
+    if (!currentTrack) return (hidePlayed && visibleQueue[0]) || queue[0];
     const idx = queue.findIndex((item) => item.id === currentTrack.id);
-    if (idx === -1) return queue[0];
+    if (idx === -1) return (hidePlayed && visibleQueue[0]) || queue[0];
     return queue[(idx + 1) % queue.length] || null;
-  }, [queue, currentTrack]);
+  }, [queue, currentTrack, hidePlayed, visibleQueue]);
 
   const nextUpIndex = useMemo(() => {
     if (!nextUpTrack) return -1;
@@ -759,6 +872,15 @@ export default function LiveDjMode({
               {isOnline ? <Wifi size={12} /> : <WifiOff size={12} />}
               <span>{isOnline ? 'Online' : 'Modo 100% Offline'}</span>
             </span>
+            {wakeLockActive && (
+              <span
+                className="dj-wakelock-pill"
+                title="A tela do computador é mantida acesa automaticamente enquanto o Modo DJ estiver aberto"
+              >
+                <Monitor size={12} />
+                <span>Tela ativa</span>
+              </span>
+            )}
           </div>
           <div className="admin-brand-sub">
             <span>
@@ -806,13 +928,13 @@ export default function LiveDjMode({
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={() => setPlayedIds(new Set())}
+            onClick={handleResetPlayed}
             disabled={playedIds.size === 0}
           >
             <RotateCcw size={14} />
             <span>Zerar "Já tocou"</span>
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleCloseMode}>
             <ArrowLeft size={15} />
             <span>Voltar ao Painel</span>
           </button>
@@ -1284,7 +1406,7 @@ export default function LiveDjMode({
           </div>
         )}
 
-      <div style={{ marginBottom: 14 }}>
+      <div className="dj-search-bar">
         <input
           type="search"
           className="input-control"
@@ -1296,18 +1418,50 @@ export default function LiveDjMode({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+
+        {totalInScope > 0 && (
+          <div className="dj-queue-stats">
+            <span
+              className="dj-progress-pill"
+              title={`${playedInScope} de ${totalInScope} músicas já tocaram nesta lista (${playedPct}%)`}
+            >
+              <span>
+                <strong>{playedInScope}</strong> / {totalInScope} tocadas
+              </span>
+              <span className="dj-progress-mini-bar" aria-hidden="true">
+                <span className="dj-progress-mini-fill" style={{ width: `${playedPct}%` }} />
+              </span>
+            </span>
+
+            <button
+              type="button"
+              className={`dj-hide-played-btn ${hidePlayed ? 'active' : ''}`}
+              aria-pressed={hidePlayed}
+              title={
+                hidePlayed
+                  ? 'Mostrar novamente as músicas que já tocaram'
+                  : 'Ocultar cards cinzas das músicas que já tocaram'
+              }
+              onClick={() => setHidePlayed((prev) => !prev)}
+            >
+              {hidePlayed ? <Eye size={14} /> : <EyeOff size={14} />}
+              <span>{hidePlayed ? 'Mostrar já tocadas' : 'Ocultar já tocadas'}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Grade de Cartões Clicáveis */}
       <section className="dj-queue-grid">
-        {queue.map((item, idx) => {
+        {visibleQueue.map((item) => {
+          const realIdx = queue.indexOf(item);
           const isCurrent = currentTrack?.id === item.id;
           const isLoading = loadingTrackId === item.id;
           const isReady = cachedIds.has(item.id);
           const hasPlayed = playedIds.has(item.id);
           const startText = normalizeStartTimeDisplay(item.start_time);
           const durText = normalizeDurationDisplay(item.duration_formatted);
-          const canReorder = queueMode === 'ceremony' && !search.trim();
+          const canReorder = queueMode === 'ceremony' && !search.trim() && !hidePlayed;
           const padLinkedManual = getLinkedSubmissions(manualDuplicateLinks, item.id, submissions);
           const padLinkedTooltip = padLinkedManual
             .map((s) => s.student_name || s.studentName || 'Formando(a)')
@@ -1345,7 +1499,7 @@ export default function LiveDjMode({
             >
               <div className="dj-pad-top">
                 <span className="dj-pad-index">
-                  {canReorder && <GripVertical size={12} style={{ opacity: 0.6 }} />}#{idx + 1}
+                  {canReorder && <GripVertical size={12} style={{ opacity: 0.6 }} />}#{realIdx + 1}
                 </span>
 
                 <div className="dj-pad-badges">
@@ -1354,7 +1508,7 @@ export default function LiveDjMode({
                       <button
                         type="button"
                         className="dj-mini-order-btn"
-                        disabled={idx === 0}
+                        disabled={realIdx === 0}
                         title="Subir na fila do cerimonial"
                         onClick={() => moveItemInCeremonyOrder(item.id, -1)}
                       >
@@ -1363,7 +1517,7 @@ export default function LiveDjMode({
                       <button
                         type="button"
                         className="dj-mini-order-btn"
-                        disabled={idx === queue.length - 1}
+                        disabled={realIdx === queue.length - 1}
                         title="Descer na fila do cerimonial"
                         onClick={() => moveItemInCeremonyOrder(item.id, 1)}
                       >
@@ -1398,11 +1552,33 @@ export default function LiveDjMode({
                       Offline
                     </span>
                   )}
-                  {hasPlayed && (
-                    <span className="dj-played-tag">
+                  {hasPlayed ? (
+                    <button
+                      type="button"
+                      className="dj-played-tag"
+                      title="Clique para desmarcar 'Já tocou'"
+                      aria-label={`Desmarcar ${item.student_name} como já tocou`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePlayed(item.id);
+                      }}
+                    >
                       <Check size={11} />
                       Já tocou
-                    </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="dj-mini-order-btn"
+                      title="Marcar como já tocou (sem tocar o áudio)"
+                      aria-label={`Marcar ${item.student_name} como já tocou`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePlayed(item.id);
+                      }}
+                    >
+                      <Check size={11} />
+                    </button>
                   )}
                 </div>
               </div>
@@ -1447,11 +1623,29 @@ export default function LiveDjMode({
         })}
       </section>
 
-      {queue.length === 0 && (
+      {visibleQueue.length === 0 && (
         <div className="table-card">
           <div className="empty-state">
-            <h3>Nenhum formando nesta fila</h3>
-            <p>Troque o filtro de local ou limpe a busca acima.</p>
+            {queue.length > 0 && hidePlayed ? (
+              <>
+                <h3>Todas as músicas desta fila já tocaram!</h3>
+                <p>Você ocultou os cards já tocados e não resta nenhum pendente nesta lista.</p>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ marginTop: 12 }}
+                  onClick={() => setHidePlayed(false)}
+                >
+                  <Eye size={14} />
+                  <span>Mostrar músicas já tocadas</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <h3>Nenhum formando nesta fila</h3>
+                <p>Troque o filtro de local ou limpe a busca acima.</p>
+              </>
+            )}
           </div>
         </div>
       )}
