@@ -18,6 +18,7 @@ import {
   buildProtocolCode,
   buildWhatsAppLink,
   buildWhatsAppMessageHeader,
+  buildWhatsAppShareLink,
   copyTextToClipboard,
   formatCountdownBR,
   formatDeadlineWhatsApp,
@@ -28,10 +29,6 @@ import {
 import { buildQrSvgDataUrl } from '../../utils/qrCodeSvg.js';
 import { getEffectiveDeadlineForLocation } from '../../services/musicService.js';
 import { APP_CONFIG } from '../../config.js';
-
-function buildWhatsAppShareUrl(text) {
-  return `https://wa.me/?text=${encodeURIComponent(text)}`;
-}
 
 export default function WhatsAppTemplatesModal({
   isOpen,
@@ -511,7 +508,7 @@ export default function WhatsAppTemplatesModal({
                         <span>{isCopied ? 'Copiado!' : 'Copiar'}</span>
                       </button>
                       <a
-                        href={buildWhatsAppShareUrl(text)}
+                        href={buildWhatsAppShareLink(text)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn btn-whatsapp btn-sm"
