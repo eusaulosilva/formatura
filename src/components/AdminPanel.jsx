@@ -610,8 +610,12 @@ export default function AdminPanel() {
       }
 
       const usedZipPaths = new Set();
+      // Usa a mesma data de modificação em todos os arquivos do ZIP para que o Windows Explorer
+      // (que por padrão ordena Downloads por "Data de modificação ↓") mantenha sempre a ordem
+      // alfabética/numérica correta, mesmo quando arquivos WAV grandes demoram mais para processar.
+      const sharedZipDate = new Date();
       for (let i = 0; i < orderedEntries.length; i += 1) {
-        const { folder, item, localIdx, folderTotal } = orderedEntries[i];
+        const { folder, item, localIdx, folderTotal, hasCustomOrder } = orderedEntries[i];
         setZipProgress(`${i + 1}/${orderedEntries.length}`);
         const blob = await downloadSubmissionBlob(item);
         let finalBlob = blob;
@@ -649,7 +653,11 @@ export default function AdminPanel() {
           zipPath = `${folder}/${prefix}${safeName} (${dupCounter})${ext}`;
         }
         usedZipPaths.add(zipPath.toLowerCase());
-        zip.file(zipPath, finalBlob);
+        const entryDate =
+          hasCustomOrder && !numberZipByOrder
+            ? new Date(sharedZipDate.getTime() - localIdx * 2000)
+            : sharedZipDate;
+        zip.file(zipPath, finalBlob, { date: entryDate });
       }
 
       // Inclui planilha CSV + Roteiro Cerimonial HTML pronto para abrir/imprimir offline no pen drive
@@ -657,7 +665,7 @@ export default function AdminPanel() {
       const eventName = siteSettings.eventName || APP_CONFIG.eventName;
       const logoUrl = siteSettings.logoUrl || '';
       const csv = generateSubmissionsCsv(orderedItemsFlat);
-      zip.file('lista_formandos.csv', `\uFEFF${csv}`);
+      zip.file('lista_formandos.csv', `\uFEFF${csv}`, { date: sharedZipDate });
 
       const rootScopeTitle =
         sortedFolderEntries.length === 1 ? sortedFolderEntries[0][1].rawLoc : 'Todos os locais';
@@ -678,7 +686,8 @@ export default function AdminPanel() {
           autoPrint: false,
           expectedStudentsMap,
           allSubmissions: submissions,
-        })
+        }),
+        { date: sharedZipDate }
       );
       zip.file(
         'roteiro_cerimonial.pdf',
@@ -690,7 +699,8 @@ export default function AdminPanel() {
           orderLabel: rootOrderLabel,
           expectedStudentsMap,
           allSubmissions: submissions,
-        })
+        }),
+        { date: sharedZipDate }
       );
 
       if (sortedFolderEntries.length > 1) {
@@ -710,7 +720,8 @@ export default function AdminPanel() {
               autoPrint: false,
               expectedStudentsMap,
               allSubmissions: submissions,
-            })
+            }),
+            { date: sharedZipDate }
           );
           zip.file(
             `${folder}/roteiro_cerimonial.pdf`,
@@ -722,7 +733,8 @@ export default function AdminPanel() {
               orderLabel: groupOrderLabel,
               expectedStudentsMap,
               allSubmissions: submissions,
-            })
+            }),
+            { date: sharedZipDate }
           );
         }
       }
