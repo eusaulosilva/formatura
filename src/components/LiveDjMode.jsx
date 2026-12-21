@@ -39,6 +39,7 @@ import {
 } from '../services/musicService.js';
 import {
   buildChecklistNameResolver,
+  compareSubmissionsByName,
   formatDuration,
   normalizeDurationDisplay,
   normalizeStartTimeDisplay,
@@ -229,9 +230,7 @@ export default function LiveDjMode({
           String(item.location || '').toLowerCase() === selectedLocation.toLowerCase()
         );
       })
-      .sort((a, b) =>
-        String(a.student_name || '').localeCompare(String(b.student_name || ''), 'pt-BR')
-      );
+      .sort(compareSubmissionsByName);
   }, [submissions, selectedLocation]);
 
   // Lista ordenada conforme o modo escolhido (Alfabética A-Z vs Roteiro do Cerimonial)
@@ -247,7 +246,7 @@ export default function LiveDjMode({
       const ia = indexMap.has(a.id) ? indexMap.get(a.id) : 999999;
       const ib = indexMap.has(b.id) ? indexMap.get(b.id) : 999999;
       if (ia !== ib) return ia - ib;
-      return String(a.student_name || '').localeCompare(String(b.student_name || ''), 'pt-BR');
+      return compareSubmissionsByName(a, b);
     });
   }, [scopedAlphaList, queueMode, customOrders, scopeKey]);
 

@@ -37,6 +37,7 @@ import {
   updateSubmissionFile,
 } from '../services/musicService.js';
 import {
+  compareSubmissionsByName,
   formatBytes,
   generateSubmissionsCsv,
   normalizeSongTitleForComparison,
@@ -345,12 +346,7 @@ export default function AdminPanel() {
     });
 
     if (sortBy === 'name') {
-      return [...list].sort((a, b) =>
-        (a.student_name || a.studentName || '').localeCompare(
-          b.student_name || b.studentName || '',
-          'pt-BR'
-        )
-      );
+      return [...list].sort(compareSubmissionsByName);
     }
     if (sortBy === 'ceremony') {
       let localOrders = {};
@@ -568,14 +564,14 @@ export default function AdminPanel() {
       const hasAnySavedOrder = Object.values(mergedOrders).some(
         (arr) => Array.isArray(arr) && arr.length > 0
       );
-      // Espelha exatamente o modo da Mesa do DJ:
-      // • Se a Mesa do DJ estiver em "Roteiro Cerimonial" (ou Admin em "Ordem do Cerimonial",
-      //   ou ainda não houver preferência local mas existir roteiro salvo na nuvem): usa ordem personalizada.
-      // • Caso contrário (Mesa do DJ em "Ordem A–Z" ou sem ordem personalizada): sempre Ordem Alfabética A–Z.
+      // Espelha o filtro/ordenação escolhida:
+      // • Se o admin escolheu explicitamente "Nome (A–Z)", SEMPRE usa Ordem Alfabética A–Z.
+      // • Caso contrário, espelha a Mesa do DJ: Roteiro Cerimonial personalizado se ativo, ou Ordem Alfabética A–Z.
       const useCustomOrder =
-        sortBy === 'ceremony' ||
-        djModePref === 'ceremony' ||
-        (djModePref === null && hasAnySavedOrder);
+        sortBy !== 'name' &&
+        (sortBy === 'ceremony' ||
+          djModePref === 'ceremony' ||
+          (djModePref === null && hasAnySavedOrder));
 
       // Agrupa por pasta/local (pastas em ordem alfabética)
       const byFolder = new Map();
@@ -589,7 +585,7 @@ export default function AdminPanel() {
       });
 
       const sortedFolderEntries = Array.from(byFolder.entries()).sort(([a], [b]) =>
-        a.localeCompare(b, 'pt-BR')
+        a.localeCompare(b, 'pt-BR', { sensitivity: 'base', numeric: true })
       );
 
       const orderedEntries = [];
@@ -607,13 +603,15 @@ export default function AdminPanel() {
             rawLoc: group.rawLoc,
             item,
             localIdx,
+            folderTotal: sorted.length,
             hasCustomOrder: usedCustomOrder,
           });
         });
       }
 
+      const usedZipPaths = new Set();
       for (let i = 0; i < orderedEntries.length; i += 1) {
-        const { folder, item, localIdx } = orderedEntries[i];
+        const { folder, item, localIdx, folderTotal } = orderedEntries[i];
         setZipProgress(`${i + 1}/${orderedEntries.length}`);
         const blob = await downloadSubmissionBlob(item);
         let finalBlob = blob;
@@ -637,11 +635,21 @@ export default function AdminPanel() {
           }
         }
 
-        // Numeração reinicia em 01_ dentro de cada pasta/turma!
-        const prefix = numberZipByOrder ? `${String(localIdx + 1).padStart(2, '0')}_` : '';
+        // Numeração reinicia em 01_ dentro de cada pasta/turma (usa 3 dígitos se houver 100+ músicas)
+        const padWidth = Math.max(2, String(folderTotal || 1).length);
+        const prefix = numberZipByOrder ? `${String(localIdx + 1).padStart(padWidth, '0')}_` : '';
         const safeName = sanitizeFilenameBase(stripFileExtension(finalName));
         const ext = finalName.includes('.') ? finalName.slice(finalName.lastIndexOf('.')) : '.mp3';
-        zip.file(`${folder}/${prefix}${safeName}${ext}`, finalBlob);
+        let zipPath = `${folder}/${prefix}${safeName}${ext}`;
+        if (usedZipPaths.has(zipPath.toLowerCase())) {
+          let dupCounter = 2;
+          while (usedZipPaths.has(`${folder}/${prefix}${safeName} (${dupCounter})${ext}`.toLowerCase())) {
+            dupCounter += 1;
+          }
+          zipPath = `${folder}/${prefix}${safeName} (${dupCounter})${ext}`;
+        }
+        usedZipPaths.add(zipPath.toLowerCase());
+        zip.file(zipPath, finalBlob);
       }
 
       // Inclui planilha CSV + Roteiro Cerimonial HTML pronto para abrir/imprimir offline no pen drive
