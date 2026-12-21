@@ -17,6 +17,7 @@ import {
 import {
   buildLocationShareUrl,
   buildWhatsAppMessageHeader,
+  buildWhatsAppShareLink,
   copyTextToClipboard,
   formatDeadlineWhatsApp,
   matchExpectedAndSubmissions,
@@ -307,7 +308,7 @@ export default function ClassChecklistModal({
                       <span>Copiar</span>
                     </button>
                     <a
-                      href={`https://wa.me/?text=${encodeURIComponent(buildChargeMessage())}`}
+                      href={buildWhatsAppShareLink(buildChargeMessage())}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-whatsapp-sm"

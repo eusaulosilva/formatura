@@ -543,13 +543,22 @@ export function buildWhatsAppMessageHeader(eventTitle, location, subtitle) {
   return upperSub ? `${prefix} | ${upperSub}` : prefix;
 }
 
+// Usa api.whatsapp.com/send direto em vez de wa.me porque o redirect 302 do wa.me
+// no desktop corrompe emojis (substituindo-os pelo caractere de substituição U+FFFD).
 export function buildWhatsAppLink(phone, message = '') {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return '#';
   const full = digits.startsWith('55') ? digits : `55${digits}`;
-  const base = `https://wa.me/${full}`;
+  const base = `https://api.whatsapp.com/send?phone=${full}`;
   const cleanMsg = String(message || '').trim();
-  return cleanMsg ? `${base}?text=${encodeURIComponent(cleanMsg)}` : base;
+  return cleanMsg ? `${base}&text=${encodeURIComponent(cleanMsg)}` : base;
+}
+
+export function buildWhatsAppShareLink(message = '') {
+  const cleanMsg = String(message || '').trim();
+  return cleanMsg
+    ? `https://api.whatsapp.com/send?text=${encodeURIComponent(cleanMsg)}`
+    : 'https://api.whatsapp.com/send';
 }
 
 export function buildLocationShareUrl(locationName = '') {
