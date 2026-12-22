@@ -5,8 +5,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   Clock3,
   Copy,
+  FileDown,
+  FileSpreadsheet,
   Loader2,
   Save,
   Search,
@@ -24,6 +27,12 @@ import {
   parseAndCleanExpectedList,
 } from '../../utils/audioUtils.js';
 import { getEffectiveDeadlineForLocation } from '../../services/musicService.js';
+import {
+  buildOrganizationReportData,
+  buildOrganizationWhatsAppText,
+  downloadOrganizationCsv,
+} from '../../utils/organizationReport.js';
+import { downloadOrganizationPdf } from '../../utils/organizationReportPdf.js';
 
 export default function ClassChecklistModal({
   isOpen,
@@ -34,6 +43,7 @@ export default function ClassChecklistModal({
   submissions,
   expectedStudentsMap,
   onSaveExpectedMap,
+  onOpenOrgReport,
   isSaving,
   showToast,
 }) {
@@ -163,6 +173,46 @@ export default function ClassChecklistModal({
     showToast(copied ? 'Cobrança copiada para o WhatsApp!' : 'Não foi possível copiar automaticamente.');
   };
 
+  const buildCurrentOrgReport = () =>
+    buildOrganizationReportData({
+      locations,
+      scope: selectedLoc,
+      submissions,
+      expectedStudentsMap: {
+        ...(expectedStudentsMap || {}),
+        [selectedLoc]: cleanedDraftList,
+      },
+      siteSettings,
+    });
+
+  const handleQuickOrgPdf = () => {
+    try {
+      const filename = downloadOrganizationPdf(buildCurrentOrgReport());
+      showToast(`PDF "${filename}" baixado!`);
+    } catch (err) {
+      showToast(err?.message || 'Erro ao gerar PDF da relação.');
+    }
+  };
+
+  const handleQuickOrgCsv = () => {
+    try {
+      const filename = downloadOrganizationCsv(buildCurrentOrgReport());
+      showToast(`Planilha "${filename}" baixada!`);
+    } catch (err) {
+      showToast(err?.message || 'Erro ao gerar CSV da relação.');
+    }
+  };
+
+  const handleQuickOrgWhatsApp = async () => {
+    const text = buildOrganizationWhatsAppText(buildCurrentOrgReport());
+    const copied = await copyTextToClipboard(text);
+    showToast(
+      copied
+        ? 'Relação de entregues e pendentes copiada para o WhatsApp!'
+        : 'Não foi possível copiar automaticamente.'
+    );
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -280,6 +330,54 @@ export default function ClassChecklistModal({
               <div className="checklist-progress-track">
                 <div className="checklist-progress-fill" style={{ width: `${pct}%` }} />
               </div>
+
+              {(totalExpected > 0 || locSubmissions.length > 0) && (
+                <div className="checklist-org-export-row">
+                  <span className="checklist-org-export-label">
+                    <ClipboardList size={13} />
+                    <span>Relação p/ Organização:</span>
+                  </span>
+                  <div className="checklist-org-export-btns">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      onClick={handleQuickOrgPdf}
+                      title={`Baixar PDF de entregues e pendentes (${selectedLoc})`}
+                    >
+                      <FileDown size={13} />
+                      <span>PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      onClick={handleQuickOrgCsv}
+                      title={`Baixar planilha CSV (${selectedLoc})`}
+                    >
+                      <FileSpreadsheet size={13} />
+                      <span>CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-whatsapp-sm"
+                      onClick={handleQuickOrgWhatsApp}
+                      title={`Copiar relação de entregues e pendentes (${selectedLoc}) para o WhatsApp`}
+                    >
+                      <Copy size={12} />
+                      <span>WhatsApp</span>
+                    </button>
+                    {onOpenOrgReport && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => onOpenOrgReport('all')}
+                        title="Abrir painel completo para visualizar ou gerar consolidado de todos os locais"
+                      >
+                        <span>Todos os locais</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="input-with-icon checklist-search-box">

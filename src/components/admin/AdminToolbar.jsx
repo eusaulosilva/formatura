@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ClipboardList,
   FileDown,
   FileSpreadsheet,
   FolderDown,
@@ -35,6 +36,7 @@ export default function AdminToolbar({
   totalAll,
   onOpenTemplates,
   onOpenChecklist,
+  onOpenOrgReport,
   onOpenClearAll,
 }) {
   return (
@@ -96,6 +98,15 @@ export default function AdminToolbar({
           <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenChecklist}>
             <Users size={15} />
             <span>Checklist da Turma</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenOrgReport}
+            title="Gerar relação detalhada de músicas entregues e pendentes (PDF, CSV e WhatsApp) para a organização"
+          >
+            <ClipboardList size={15} />
+            <span>Relação p/ Organização</span>
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenTemplates}>
             <MessageCircle size={15} />
