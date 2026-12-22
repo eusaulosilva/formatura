@@ -40,6 +40,7 @@ export default function OrganizationReportModal({
   const [selectedScope, setSelectedScope] = useState(initialScope || 'all');
   const [activeTab, setActiveTab] = useState('preview'); // 'preview' | 'whatsapp'
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'entregue' | 'pendente' | 'fora_da_lista'
+  const [waMode, setWaMode] = useState('all'); // 'all' | 'delivered' | 'pending'
   const [searchTerm, setSearchTerm] = useState('');
   const [customWaTexts, setCustomWaTexts] = useState({});
   const [copiedWa, setCopiedWa] = useState(false);
@@ -49,6 +50,7 @@ export default function OrganizationReportModal({
     setSelectedScope(initialScope || 'all');
     setActiveTab('preview');
     setStatusFilter('all');
+    setWaMode('all');
     setSearchTerm('');
     setCopiedWa(false);
   }, [isOpen, initialScope]);
@@ -82,16 +84,16 @@ export default function OrganizationReportModal({
   );
 
   const defaultWhatsAppText = useMemo(
-    () => buildOrganizationWhatsAppText(reportData),
-    [reportData]
+    () => buildOrganizationWhatsAppText(reportData, { mode: waMode }),
+    [reportData, waMode]
   );
 
-  const whatsAppText =
-    customWaTexts[selectedScope] !== undefined
-      ? customWaTexts[selectedScope]
-      : defaultWhatsAppText;
+  const waKey = `${selectedScope}::${waMode}`;
 
-  const hasCustomWa = customWaTexts[selectedScope] !== undefined;
+  const whatsAppText =
+    customWaTexts[waKey] !== undefined ? customWaTexts[waKey] : defaultWhatsAppText;
+
+  const hasCustomWa = customWaTexts[waKey] !== undefined;
 
   const missingChecklistLocations = useMemo(
     () => reportData.groups.filter((g) => !g.hasChecklist).map((g) => g.location),
@@ -541,7 +543,31 @@ export default function OrganizationReportModal({
         ) : (
           <div className="org-wa-editor-panel">
             <div className="org-wa-editor-head">
-              <span>Você pode ajustar o texto abaixo antes de copiar ou abrir no WhatsApp:</span>
+              <div className="org-status-pills" role="group" aria-label="Conteúdo do texto WhatsApp">
+                <button
+                  type="button"
+                  className={`org-status-pill ${waMode === 'all' ? 'active' : ''}`}
+                  onClick={() => setWaMode('all')}
+                >
+                  Entregues e Pendentes
+                </button>
+                <button
+                  type="button"
+                  className={`org-status-pill delivered ${waMode === 'delivered' ? 'active' : ''}`}
+                  onClick={() => setWaMode('delivered')}
+                >
+                  Só Entregues ({deliveredDisplayCount})
+                </button>
+                {totals.expected > 0 && (
+                  <button
+                    type="button"
+                    className={`org-status-pill pending ${waMode === 'pending' ? 'active' : ''}`}
+                    onClick={() => setWaMode('pending')}
+                  >
+                    Só Pendentes ({totals.pending})
+                  </button>
+                )}
+              </div>
               {hasCustomWa && (
                 <button
                   type="button"
@@ -549,7 +575,7 @@ export default function OrganizationReportModal({
                   onClick={() =>
                     setCustomWaTexts((prev) => {
                       const next = { ...prev };
-                      delete next[selectedScope];
+                      delete next[waKey];
                       return next;
                     })
                   }
@@ -564,7 +590,7 @@ export default function OrganizationReportModal({
               rows={15}
               value={whatsAppText}
               onChange={(e) =>
-                setCustomWaTexts((prev) => ({ ...prev, [selectedScope]: e.target.value }))
+                setCustomWaTexts((prev) => ({ ...prev, [waKey]: e.target.value }))
               }
             />
           </div>
