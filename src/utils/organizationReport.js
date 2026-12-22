@@ -284,18 +284,29 @@ export function buildOrganizationReportData({
 }
 
 /**
- * Monta mensagem detalhada para encaminhar no WhatsApp da organização.
+ * Monta mensagem limpa para encaminhar no WhatsApp da organização.
+ * Não repete o nome do arquivo/música (pois o arquivo leva o próprio nome do formando).
+ *
+ * @param {object} reportData
+ * @param {object} [options]
+ * @param {'all'|'delivered'|'pending'} [options.mode='all'] - Quais listas incluir no texto
  */
-export function buildOrganizationWhatsAppText(reportData) {
+export function buildOrganizationWhatsAppText(reportData, { mode = 'all' } = {}) {
   if (!reportData) return '';
   const { eventName, scopeTitle, generatedLabel, groups, totals } = reportData;
   const multiLocation = groups.length > 1;
   const headerScope = multiLocation ? '' : scopeTitle;
+  const includeDelivered = mode === 'all' || mode === 'delivered';
+  const includePending = mode === 'all' || mode === 'pending';
+  const headerSuffix =
+    mode === 'delivered'
+      ? 'Músicas Entregues (Organização)'
+      : mode === 'pending'
+        ? 'Músicas Pendentes (Organização)'
+        : 'Relação de Músicas (Organização)';
   const lines = [];
 
-  lines.push(
-    `📊 *${buildWhatsAppMessageHeader(eventName, headerScope, 'Relação de Músicas (Organização)')}*`
-  );
+  lines.push(`📊 *${buildWhatsAppMessageHeader(eventName, headerScope, headerSuffix)}*`);
   if (multiLocation) {
     lines.push(`📍 *Abrangência:* Todos os locais (${groups.map((g) => g.location).join(', ')})`);
   }
@@ -317,7 +328,7 @@ export function buildOrganizationWhatsAppText(reportData) {
       `• ⚠️ ${totals.expected > 0 ? 'Envios fora da lista oficial' : 'Sem lista oficial cadastrada'}: *${totals.unlisted}*`
     );
   }
-  if (totals.totalReceived > 0) {
+  if (includeDelivered && totals.totalReceived > 0) {
     lines.push(`• 🎧 Conferidas pela produção: *${totals.reviewed}* de *${totals.totalReceived}*`);
   }
 
@@ -333,46 +344,51 @@ export function buildOrganizationWhatsAppText(reportData) {
     }
 
     if (group.hasChecklist) {
-      lines.push(`✅ *ENTREGUES (${group.delivered.length}):*`);
-      if (group.delivered.length === 0) {
-        lines.push('_Nenhuma música entregue até o momento._');
-      } else {
-        group.delivered.forEach((item, idx) => {
-          const startTag = item.hasCustomStart ? `início ${item.startTime}` : 'do início';
-          const reviewedTag = item.reviewed ? ' ✓' : '';
-          lines.push(
-            `${idx + 1}. *${item.name}* — ${item.songName} (${startTag})${reviewedTag}`
-          );
-        });
+      if (includeDelivered) {
+        lines.push(`✅ *ENTREGUES (${group.delivered.length}):*`);
+        if (group.delivered.length === 0) {
+          lines.push('_Nenhuma música entregue até o momento._');
+        } else {
+          group.delivered.forEach((item, idx) => {
+            const reviewedTag = item.reviewed ? ' ✓' : '';
+            lines.push(`${idx + 1}. ${item.name}${reviewedTag}`);
+          });
+        }
       }
 
-      lines.push('');
-      lines.push(`⏳ *PENDENTES (${group.pending.length}):*`);
-      if (group.pending.length === 0) {
-        lines.push('_Todos os formandos da lista oficial já enviaram!_ 🎉');
-      } else {
-        group.pending.forEach((item, idx) => {
-          lines.push(`${idx + 1}. ${item.name}`);
-        });
+      if (includeDelivered && includePending) {
+        lines.push('');
+      }
+
+      if (includePending) {
+        lines.push(`⏳ *PENDENTES (${group.pending.length}):*`);
+        if (group.pending.length === 0) {
+          lines.push('_Todos os formandos da lista oficial já enviaram!_ 🎉');
+        } else {
+          group.pending.forEach((item, idx) => {
+            lines.push(`${idx + 1}. ${item.name}`);
+          });
+        }
       }
     }
 
-    if (group.unlisted.length > 0) {
+    if (includeDelivered && group.unlisted.length > 0) {
       if (group.hasChecklist) lines.push('');
       const unlistedHeader = group.hasChecklist
         ? `⚠️ *ENVIARAM FORA DA LISTA OFICIAL (${group.unlisted.length}):*`
-        : `🎵 *MÚSICAS RECEBIDAS (${group.unlisted.length})* _(lista oficial ainda não cadastrada)_:`;
+        : `✅ *JÁ ENVIARAM (${group.unlisted.length})* _(lista oficial ainda não cadastrada)_:`;
       lines.push(unlistedHeader);
       group.unlisted.forEach((item, idx) => {
-        const startTag = item.hasCustomStart ? `início ${item.startTime}` : 'do início';
         const reviewedTag = item.reviewed ? ' ✓' : '';
-        lines.push(`${idx + 1}. *${item.name}* — ${item.songName} (${startTag})${reviewedTag}`);
+        lines.push(`${idx + 1}. ${item.name}${reviewedTag}`);
       });
     }
   }
 
-  lines.push('');
-  lines.push('_Legenda: ✓ indica áudio já conferido pela produção._');
+  if (includeDelivered && totals.totalReceived > 0) {
+    lines.push('');
+    lines.push('_Legenda: ✓ indica áudio já conferido pela produção._');
+  }
 
   return lines.join('\n');
 }

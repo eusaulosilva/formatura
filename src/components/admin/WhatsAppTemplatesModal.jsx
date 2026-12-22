@@ -224,7 +224,7 @@ export default function WhatsAppTemplatesModal({
       {
         id: 'org-report',
         title: `8. Relação para a Organização — Entregues e Pendentes (${loc})`,
-        desc: 'Resumo completo com entregues (música e início), pendentes e envios fora da lista oficial para encaminhar à organização.',
+        desc: 'Lista limpa apenas com os nomes de quem já entregou, quem está pendente e envios fora da lista oficial para encaminhar à organização.',
         defaultText: buildOrganizationWhatsAppText(
           buildOrganizationReportData({
             locations,
