@@ -58,6 +58,7 @@ import AdminLogin from './admin/AdminLogin.jsx';
 import AdminToolbar from './admin/AdminToolbar.jsx';
 import SubmissionsTable from './admin/SubmissionsTable.jsx';
 import ClassChecklistModal from './admin/ClassChecklistModal.jsx';
+import OrganizationReportModal from './admin/OrganizationReportModal.jsx';
 import WhatsAppTemplatesModal from './admin/WhatsAppTemplatesModal.jsx';
 import AdminSettingsModal from './admin/AdminSettingsModal.jsx';
 import EditSubmissionModal from './admin/EditSubmissionModal.jsx';
@@ -125,7 +126,10 @@ export default function AdminPanel() {
 
   const [showDjMode, setShowDjMode] = useState(false);
   const [showChecklistModal, setShowChecklistModal] = useState(false);
+  const [checklistInitialLoc, setChecklistInitialLoc] = useState('');
   const [savingChecklist, setSavingChecklist] = useState(false);
+  const [showOrgReportModal, setShowOrgReportModal] = useState(false);
+  const [orgReportInitialScope, setOrgReportInitialScope] = useState('all');
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showCloseModal, setShowCloseModal] = useState(false);
@@ -1228,7 +1232,16 @@ export default function AdminPanel() {
           totalFiltered={filteredSubmissions.length}
           totalAll={submissions.length}
           onOpenTemplates={() => setShowTemplatesModal(true)}
-          onOpenChecklist={() => setShowChecklistModal(true)}
+          onOpenChecklist={() => {
+            setChecklistInitialLoc(
+              locationFilter === 'all' ? availableLocations[0] || '' : locationFilter
+            );
+            setShowChecklistModal(true);
+          }}
+          onOpenOrgReport={() => {
+            setOrgReportInitialScope(locationFilter || 'all');
+            setShowOrgReportModal(true);
+          }}
           onOpenClearAll={() => setShowClearAllModal(true)}
         />
 
@@ -1328,12 +1341,35 @@ export default function AdminPanel() {
         isOpen={showChecklistModal}
         onClose={() => setShowChecklistModal(false)}
         locations={availableLocations}
-        initialLocation={locationFilter === 'all' ? availableLocations[0] : locationFilter}
+        initialLocation={
+          checklistInitialLoc || (locationFilter === 'all' ? availableLocations[0] : locationFilter)
+        }
         siteSettings={siteSettings}
         submissions={submissions}
         expectedStudentsMap={siteSettings.expectedStudents || {}}
         onSaveExpectedMap={handleSaveExpectedMap}
+        onOpenOrgReport={(scope) => {
+          setShowChecklistModal(false);
+          setOrgReportInitialScope(scope || 'all');
+          setShowOrgReportModal(true);
+        }}
         isSaving={savingChecklist}
+        showToast={showToast}
+      />
+
+      <OrganizationReportModal
+        isOpen={showOrgReportModal}
+        onClose={() => setShowOrgReportModal(false)}
+        locations={availableLocations}
+        initialScope={orgReportInitialScope}
+        siteSettings={siteSettings}
+        submissions={submissions}
+        expectedStudentsMap={siteSettings.expectedStudents || {}}
+        onOpenChecklist={(loc) => {
+          setShowOrgReportModal(false);
+          setChecklistInitialLoc(loc || availableLocations[0] || '');
+          setShowChecklistModal(true);
+        }}
         showToast={showToast}
       />
 

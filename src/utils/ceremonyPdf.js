@@ -19,12 +19,12 @@ import {
   stripFileExtension,
 } from './audioUtils.js';
 
-const PAGE_W = 595.28; // A4 Retrato largura em pontos (210 mm)
-const PAGE_H = 841.89; // A4 Retrato altura em pontos (297 mm)
-const MARGIN_X = 31;
-const MARGIN_TOP = 28;
-const MARGIN_BOTTOM = 38;
-const CONTENT_W = PAGE_W - MARGIN_X * 2;
+export const PAGE_W = 595.28; // A4 Retrato largura em pontos (210 mm)
+export const PAGE_H = 841.89; // A4 Retrato altura em pontos (297 mm)
+export const MARGIN_X = 31;
+export const MARGIN_TOP = 28;
+export const MARGIN_BOTTOM = 38;
+export const CONTENT_W = PAGE_W - MARGIN_X * 2;
 
 // Mapeamento de pontuações Unicode para códigos WinAnsi (Windows-1252)
 const WIN_ANSI_EXTRA = {
@@ -1007,3 +1007,12 @@ export function downloadCeremonyPdf(options) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   return filename;
 }
+
+export {
+  PdfPageCanvas,
+  compilePdfDocument,
+  sanitizeVisibleText,
+  measureTextWidth,
+  truncateText,
+  wrapText,
+};

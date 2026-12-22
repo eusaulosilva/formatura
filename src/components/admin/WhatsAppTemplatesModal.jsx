@@ -29,6 +29,10 @@ import {
 import { buildQrSvgDataUrl } from '../../utils/qrCodeSvg.js';
 import { getEffectiveDeadlineForLocation } from '../../services/musicService.js';
 import { APP_CONFIG } from '../../config.js';
+import {
+  buildOrganizationReportData,
+  buildOrganizationWhatsAppText,
+} from '../../utils/organizationReport.js';
 
 export default function WhatsAppTemplatesModal({
   isOpen,
@@ -217,8 +221,34 @@ export default function WhatsAppTemplatesModal({
           `🔗 *Link para acessar:*\n${formLink}\n\n` +
           `Assim sua música anterior é substituída automaticamente e evitamos envios duplicados! 🎶☺️`,
       },
+      {
+        id: 'org-report',
+        title: `8. Relação para a Organização — Entregues e Pendentes (${loc})`,
+        desc: 'Resumo completo com entregues (música e início), pendentes e envios fora da lista oficial para encaminhar à organização.',
+        defaultText: buildOrganizationWhatsAppText(
+          buildOrganizationReportData({
+            locations,
+            scope: loc,
+            submissions,
+            expectedStudentsMap,
+            siteSettings,
+          })
+        ),
+      },
     ];
-  }, [eventTitle, loc, deadlineStr, countdownHint, formLink, pendingNames, locSubmissions]);
+  }, [
+    eventTitle,
+    loc,
+    locations,
+    deadlineStr,
+    countdownHint,
+    formLink,
+    pendingNames,
+    locSubmissions,
+    submissions,
+    expectedStudentsMap,
+    siteSettings,
+  ]);
 
   const individualText = useMemo(() => {
     if (!selectedStudent) return '';
